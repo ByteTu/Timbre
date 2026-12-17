@@ -115,6 +115,9 @@ struct MacSearchFieldRepresentable: NSViewRepresentable {
 
         if let cell = field.cell as? NSSearchFieldCell {
             cell.sendsSearchStringImmediately = true
+            cell.wraps = false
+            cell.isScrollable = true
+            cell.lineBreakMode = .byClipping
             cell.cancelButtonCell?.target = context.coordinator
             cell.cancelButtonCell?.action = #selector(Coordinator.clearClicked(_:))
         }
@@ -128,8 +131,10 @@ struct MacSearchFieldRepresentable: NSViewRepresentable {
         if field.placeholderString != placeholder {
             field.placeholderString = placeholder
         }
-        let hasMarkedText = (field.currentEditor() as? NSTextView)?.hasMarkedText() == true
-        if !hasMarkedText && field.stringValue != text {
+        let editor = field.currentEditor() as? NSTextView
+        let hasMarkedText = editor?.hasMarkedText() == true
+        let isEditingThisField = editor != nil && field.window?.firstResponder === editor
+        if !hasMarkedText && !isEditingThisField && field.stringValue != text {
             field.stringValue = text
         }
 
@@ -138,8 +143,8 @@ struct MacSearchFieldRepresentable: NSViewRepresentable {
             let token = focusToken
             DispatchQueue.main.async {
                 guard let window = field.window else { return }
-                let editor = field.currentEditor()
-                if window.firstResponder !== field && window.firstResponder !== editor {
+                let currentEditor = field.currentEditor()
+                if window.firstResponder !== field && window.firstResponder !== currentEditor {
                     window.makeFirstResponder(field)
                 }
                 context.coordinator.didFocusOnAppear = true

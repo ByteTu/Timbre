@@ -744,6 +744,8 @@ struct SongsView: View {
 
         if currentSongs.isEmpty {
             ContentUnavailableView.search(text: activeQuery)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
                 .padding(.top, 40)
                 .listRowSeparator(.hidden)
         } else {
