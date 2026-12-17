@@ -16,7 +16,7 @@
 - **Library**: Multi-folder support and multiple queues with independent playback state.
 - **Formats**: MP3, M4A, AAC, FLAC, WAV, AIF, AIFF, CAF, and ALAC.
 
-## Requirement
+## Requirements
 
 macOS 15.6 or later
 
@@ -28,6 +28,6 @@ cd Timbre
 ./scripts/build-release.sh
 ```
 
-## Acknowledgment
+## Acknowledgments
 
 Based on the [Musico](https://github.com/SEANPNEX/Musico) open-source project, reimagined with a redesigned UI and interactions.
