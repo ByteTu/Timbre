@@ -2,9 +2,12 @@
 
 # Timbre
 <p>A fast, lightweight native macOS local music player built with Swift.</p>
+<picture>
+<source media="(prefers-color-scheme: light)" srcset="https://github.com/user-attachments/assets/ac5ff942-265e-4146-bb49-3e597fb2f9b9">
+<source media="(prefers-color-scheme: dark)" srcset="https://github.com/user-attachments/assets/e3e69a7d-b9d4-494e-964f-71c0e0606e14">
+<img alt="Preview">
+</picture>
 </div>
-<img width="1206" height="698" alt="01" src="https://github.com/user-attachments/assets/ac5ff942-265e-4146-bb49-3e597fb2f9b9" />
-<img width="1206" height="698" alt="02" src="https://github.com/user-attachments/assets/e3e69a7d-b9d4-494e-964f-71c0e0606e14" />
 
 ## Features
 
