@@ -511,6 +511,7 @@ enum L10n {
         "Add to Favourites": "添加到我喜欢",
         "Play": "播放",
         "Shuffle": "随机播放",
+        "Pause": "暂停",
 
         // Song Info Sheet
         "Song Unavailable": "歌曲不可用",

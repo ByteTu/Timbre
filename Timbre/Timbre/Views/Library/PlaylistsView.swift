@@ -137,6 +137,46 @@ private struct EnlargedCapsuleButtonStyle: ButtonStyle {
     }
 }
 
+@MainActor
+private enum PlaylistQueuePlaybackHelper {
+    static func isActiveQueue(
+        player: PlayerController,
+        ids: [String],
+        queueName: String
+    ) -> Bool {
+        guard !ids.isEmpty,
+              let activeQueue = player.queues.active,
+              activeQueue.name == queueName,
+              let currentTrackID = player.currentTrack?.id else {
+            return false
+        }
+        return ids.contains(currentTrackID)
+    }
+
+    static func isPlayingQueue(
+        player: PlayerController,
+        ids: [String],
+        queueName: String
+    ) -> Bool {
+        player.isPlaying && isActiveQueue(player: player, ids: ids, queueName: queueName)
+    }
+
+    static func togglePlayPauseOrStart(
+        player: PlayerController,
+        ids: [String],
+        queueName: String
+    ) {
+        guard !ids.isEmpty else { return }
+        if isPlayingQueue(player: player, ids: ids, queueName: queueName) {
+            player.pause()
+        } else if isActiveQueue(player: player, ids: ids, queueName: queueName) {
+            player.resume()
+        } else {
+            player.playInNamedQueue(ids, name: queueName, startAt: 0, shuffle: false)
+        }
+    }
+}
+
 private enum PlaylistCardShadow {
     static let color: Color = .black.opacity(0.1)
     static let radius: CGFloat = 2
@@ -276,21 +316,24 @@ struct PlaylistsView: View {
             : nil
         ScrollView {
             LazyVGrid(columns: gridColumns, alignment: .leading, spacing: 22) {
+                let favTitle = L10n.tr("Favourites")
+                let favIDs = favTracks.map(\.id)
                 PlaylistGridCard(
                     ref: .favourites,
-                    title: L10n.tr("Favourites"),
+                    title: favTitle,
                     tracks: favTracks,
                     isFavourites: true,
                     artworkSize: fixedCardWidth,
                     onPlay: {
-                        let ids = favTracks.map(\.id)
-                        guard !ids.isEmpty else { return }
-                        player.playInNamedQueue(ids, name: L10n.tr("Favourites"), startAt: 0, shuffle: false)
+                        PlaylistQueuePlaybackHelper.togglePlayPauseOrStart(
+                            player: player,
+                            ids: favIDs,
+                            queueName: favTitle
+                        )
                     },
                     onShuffle: {
-                        let ids = favTracks.map(\.id)
-                        guard !ids.isEmpty else { return }
-                        player.playInNamedQueue(ids, name: L10n.tr("Favourites"), startAt: Int.random(in: 0..<ids.count), shuffle: true)
+                        guard !favIDs.isEmpty else { return }
+                        player.playInNamedQueue(favIDs, name: favTitle, startAt: Int.random(in: 0..<favIDs.count), shuffle: true)
                     }
                 )
 
@@ -304,8 +347,11 @@ struct PlaylistsView: View {
                         isFavourites: false,
                         artworkSize: fixedCardWidth,
                         onPlay: {
-                            guard !resolvedIDs.isEmpty else { return }
-                            player.playInNamedQueue(resolvedIDs, name: playlist.name, startAt: 0, shuffle: false)
+                            PlaylistQueuePlaybackHelper.togglePlayPauseOrStart(
+                                player: player,
+                                ids: resolvedIDs,
+                                queueName: playlist.name
+                            )
                         },
                         onShuffle: {
                             guard !resolvedIDs.isEmpty else { return }
@@ -409,11 +455,20 @@ private struct PlaylistGridCard: View {
     var onRename: (() -> Void)? = nil
     var onDelete: (() -> Void)? = nil
 
+    @Environment(PlayerController.self) private var player
     @Environment(\.themeManager) private var themeManager
     @State private var isHovered = false
 
     private var trackIDs: [String] { tracks.map(\.id) }
     private var totalDuration: TimeInterval { tracks.reduce(0) { $0 + $1.duration } }
+
+    private var isPlayingThisPlaylist: Bool {
+        PlaylistQueuePlaybackHelper.isPlayingQueue(
+            player: player,
+            ids: trackIDs,
+            queueName: title
+        )
+    }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -433,8 +488,9 @@ private struct PlaylistGridCard: View {
                 .buttonStyle(.plain)
 
                 if !tracks.isEmpty {
+                    let isButtonVisible = isHovered || isPlayingThisPlaylist
                     Button(action: onPlay) {
-                        Image(systemName: "play.fill")
+                        Image(systemName: isPlayingThisPlaylist ? "pause.fill" : "play.fill")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.white)
                             .frame(width: 36, height: 36)
@@ -442,11 +498,11 @@ private struct PlaylistGridCard: View {
                             .shadow(color: .black.opacity(0.24), radius: 6, y: 2)
                     }
                     .buttonStyle(.borderless)
-                    .help(L10n.tr("Play"))
-                    .accessibilityLabel(L10n.tr("Play"))
+                    .help(L10n.tr(isPlayingThisPlaylist ? "Pause" : "Play"))
+                    .accessibilityLabel(L10n.tr(isPlayingThisPlaylist ? "Pause" : "Play"))
                     .padding(10)
-                    .opacity(isHovered ? 1 : 0)
-                    .allowsHitTesting(isHovered)
+                    .opacity(isButtonVisible ? 1 : 0)
+                    .allowsHitTesting(isButtonVisible)
                 }
             }
 
@@ -495,7 +551,11 @@ private struct PlaylistGridCard: View {
     @ViewBuilder
     private var cardMenuItems: some View {
         if !trackIDs.isEmpty {
-            Button(L10n.tr("Play"), systemImage: "play.fill", action: onPlay)
+            Button(
+                L10n.tr(isPlayingThisPlaylist ? "Pause" : "Play"),
+                systemImage: isPlayingThisPlaylist ? "pause.fill" : "play.fill",
+                action: onPlay
+            )
             Button(L10n.tr("Shuffle"), systemImage: "shuffle", action: onShuffle)
             Divider()
         }
@@ -1224,10 +1284,22 @@ struct PlaylistDetailView: View {
     }
 
     private func heroPlayButton(trackIDs: [String], title: String) -> some View {
-        Button {
-            player.playInNamedQueue(trackIDs, name: title, startAt: 0, shuffle: false)
+        let isPlayingThisPlaylist = PlaylistQueuePlaybackHelper.isPlayingQueue(
+            player: player,
+            ids: trackIDs,
+            queueName: title
+        )
+        return Button {
+            PlaylistQueuePlaybackHelper.togglePlayPauseOrStart(
+                player: player,
+                ids: trackIDs,
+                queueName: title
+            )
         } label: {
-            DetailHeroButtonLabel(title: L10n.tr("Play"), systemImage: "play.fill")
+            DetailHeroButtonLabel(
+                title: L10n.tr(isPlayingThisPlaylist ? "Pause" : "Play"),
+                systemImage: isPlayingThisPlaylist ? "pause.fill" : "play.fill"
+            )
         }
         .buttonStyle(
             EnlargedCapsuleButtonStyle(

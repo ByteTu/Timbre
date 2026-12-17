@@ -48,6 +48,46 @@ private struct EnlargedCapsuleButtonStyle: ButtonStyle {
     }
 }
 
+@MainActor
+private enum NamedQueuePlaybackHelper {
+    static func isActiveQueue(
+        player: PlayerController,
+        ids: [String],
+        queueName: String
+    ) -> Bool {
+        guard !ids.isEmpty,
+              let activeQueue = player.queues.active,
+              activeQueue.name == queueName,
+              let currentTrackID = player.currentTrack?.id else {
+            return false
+        }
+        return ids.contains(currentTrackID)
+    }
+
+    static func isPlayingQueue(
+        player: PlayerController,
+        ids: [String],
+        queueName: String
+    ) -> Bool {
+        player.isPlaying && isActiveQueue(player: player, ids: ids, queueName: queueName)
+    }
+
+    static func togglePlayPauseOrStart(
+        player: PlayerController,
+        ids: [String],
+        queueName: String
+    ) {
+        guard !ids.isEmpty else { return }
+        if isPlayingQueue(player: player, ids: ids, queueName: queueName) {
+            player.pause()
+        } else if isActiveQueue(player: player, ids: ids, queueName: queueName) {
+            player.resume()
+        } else {
+            player.playInNamedQueue(ids, name: queueName, startAt: 0, shuffle: false)
+        }
+    }
+}
+
 private struct UnifiedPlayShuffleCapsuleRow: View {
     let ids: [String]
     let queueName: String
@@ -56,11 +96,22 @@ private struct UnifiedPlayShuffleCapsuleRow: View {
     @Environment(PlayerController.self) private var player
     @Environment(\.themeManager) private var themeManager
 
+    private var isPlayingThisQueue: Bool {
+        NamedQueuePlaybackHelper.isPlayingQueue(player: player, ids: ids, queueName: queueName)
+    }
+
     private var playButton: some View {
         Button {
-            player.playInNamedQueue(ids, name: queueName, startAt: 0, shuffle: false)
+            NamedQueuePlaybackHelper.togglePlayPauseOrStart(
+                player: player,
+                ids: ids,
+                queueName: queueName
+            )
         } label: {
-            DetailHeroButtonLabel(title: L10n.tr("Play"), systemImage: "play.fill")
+            DetailHeroButtonLabel(
+                title: L10n.tr(isPlayingThisQueue ? "Pause" : "Play"),
+                systemImage: isPlayingThisQueue ? "pause.fill" : "play.fill"
+            )
         }
         .buttonStyle(
             EnlargedCapsuleButtonStyle(
@@ -867,9 +918,20 @@ private struct AlbumGridCard: View {
         "Album: \(album.title)"
     }
 
-    private func playAlbum() {
-        guard !album.trackIDs.isEmpty else { return }
-        player.playInNamedQueue(album.trackIDs, name: playQueueName, startAt: 0, shuffle: false)
+    private var isPlayingThisAlbum: Bool {
+        NamedQueuePlaybackHelper.isPlayingQueue(
+            player: player,
+            ids: album.trackIDs,
+            queueName: playQueueName
+        )
+    }
+
+    private func toggleAlbumPlayback() {
+        NamedQueuePlaybackHelper.togglePlayPauseOrStart(
+            player: player,
+            ids: album.trackIDs,
+            queueName: playQueueName
+        )
     }
 
     private func handleOpenAlbum() {
@@ -950,8 +1012,9 @@ private struct AlbumGridCard: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                     .accessibilityLabel(L10n.tr(isSelected ? "Deselect" : "Select"))
                 } else if !album.trackIDs.isEmpty {
-                    Button(action: playAlbum) {
-                        Image(systemName: "play.fill")
+                    let isButtonVisible = isHovered || isPlayingThisAlbum
+                    Button(action: toggleAlbumPlayback) {
+                        Image(systemName: isPlayingThisAlbum ? "pause.fill" : "play.fill")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.white)
                             .frame(width: 36, height: 36)
@@ -961,11 +1024,11 @@ private struct AlbumGridCard: View {
                     }
                     .buttonStyle(.borderless)
                     .onHover { isPlayHovered = $0 }
-                    .help(L10n.tr("Play"))
-                    .accessibilityLabel(L10n.tr("Play"))
+                    .help(L10n.tr(isPlayingThisAlbum ? "Pause" : "Play"))
+                    .accessibilityLabel(L10n.tr(isPlayingThisAlbum ? "Pause" : "Play"))
                     .padding(10)
-                    .opacity(isHovered ? 1 : 0)
-                    .allowsHitTesting(isHovered)
+                    .opacity(isButtonVisible ? 1 : 0)
+                    .allowsHitTesting(isButtonVisible)
                 }
             }
 
