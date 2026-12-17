@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  workflow_dispatch:
+    push:
+      branches: [main]
+    pull_request:
+      branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos-build:
+    name: macOS Release Build
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Inspect Xcode & SDK
+        run: |
+          xcodebuild -version
+          xcrun --sdk macosx --show-sdk-version
+
+      - name: Build native macOS app
+        run: |
+          xcodebuild -project Timbre.xcodeproj \
+            -scheme Timbre \
+            -configuration Release \
+            -destination 'generic/platform=macOS' \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            build

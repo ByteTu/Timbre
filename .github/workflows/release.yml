@@ -1,0 +1,61 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag name (e.g. v1.0.0)'
+        required: true
+        default: 'v1.0.0'
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos-dmg:
+    name: Build macOS DMG & Publish Release
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build macOS DMG
+        run: |
+          set -euo pipefail
+          TAG="${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}"
+          VERSION="${TAG#v}"
+          chmod +x Timbre/scripts/build-release.sh
+          ./Timbre/scripts/build-release.sh "$VERSION"
+
+      - name: Generate SHA256SUMS & publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}"
+          VERSION="${TAG#v}"
+          DMG_FILE="Timbre/dist/Timbre-${VERSION}.dmg"
+          SUMS_FILE="Timbre/dist/SHA256SUMS.txt"
+
+          if [ ! -f "$DMG_FILE" ]; then
+            echo "Missing DMG artifact: $DMG_FILE" >&2
+            exit 1
+          fi
+
+          (
+            cd Timbre/dist
+            shasum -a 256 "Timbre-${VERSION}.dmg" > "SHA256SUMS.txt"
+          )
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$DMG_FILE" "$SUMS_FILE" --clobber
+          else
+            gh release create "$TAG" "$DMG_FILE" "$SUMS_FILE" \
+              --title "Timbre ${TAG}" \
+              --notes "Timbre ${TAG} for macOS." \
+              --latest
+          fi

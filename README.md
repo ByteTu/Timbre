@@ -1,0 +1,28 @@
+<div align="center">
+
+# Timbre
+<p>A fast, lightweight native macOS local music player built with Swift.</p>
+</div>
+
+## Features
+
+- **Interface**: Liquid Glass and a classic macOS layout.
+- **Performance**: Fast local playback with clean polish and zero bloat.
+- **Library**: Multi-folder support and multiple queues with independent playback state.
+- **Formats**: MP3, M4A, AAC, FLAC, WAV, AIF, AIFF, CAF, and ALAC.
+
+## Requirement
+
+macOS 15.6 or later
+
+## Build
+
+Requires Xcode:
+```bash
+cd Timbre
+./scripts/build-release.sh
+```
+
+## Acknowledgment
+
+Based on the [Musico](https://github.com/SEANPNEX/Musico) open-source project, reimagined with a redesigned UI and interactions.
