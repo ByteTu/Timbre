@@ -5,6 +5,9 @@ struct PlayerBar: View {
     /// Minimum detail area width where macOS volume controls sit comfortably inside the floating pill.
     static let volumeControlsMinWidth: CGFloat = 560
 
+    /// Maximum floating pill width so large windows do not over-stretch the bar or leave excessive side margins.
+    static let maxBarWidth: CGFloat = 680
+
     static func showsVolumeControls(forWidth width: CGFloat) -> Bool {
         width >= volumeControlsMinWidth
     }
@@ -17,9 +20,11 @@ struct PlayerBar: View {
     @Environment(\.themeManager) private var themeManager
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var containerWidth: CGFloat = 0
+    @State private var isArtworkHovered = false
     @State private var isTrackHovered = false
     @State private var isMoreHovered = false
     @State private var isMoreMenuOpen = false
+    @State private var isVolumeExpanded = false
 
     private static let sidebarMatchingIconFont: Font = .system(size: 16, weight: .regular)
     private static let transportSideIconFont: Font = .system(size: 12, weight: .medium)
@@ -29,6 +34,10 @@ struct PlayerBar: View {
 
     private var isCompactDetail: Bool {
         containerWidth > 0 && containerWidth < Self.volumeControlsMinWidth
+    }
+
+    private var canShowVolume: Bool {
+        containerWidth == 0 || Self.showsVolumeControls(forWidth: containerWidth)
     }
 
     var body: some View {
@@ -41,58 +50,93 @@ struct PlayerBar: View {
                 .disabled(track == nil)
 
             VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 4) {
+                HStack(spacing: isCompactDetail ? 8 : 10) {
                     Button(action: onOpen) {
-                        HStack(spacing: isCompactDetail ? 8 : 10) {
+                        let baseSize: CGFloat = 34
+                        let hoverSize: CGFloat = 38
+                        let activeSize: CGFloat = (!reduceMotion && isArtworkHovered && track != nil) ? hoverSize : baseSize
+                        let activeRadius: CGFloat = (isArtworkHovered && track != nil) ? 7 : 5.5
+
+                        ZStack {
                             ArtworkView(
                                 artworkKey: track?.artworkKey,
-                                size: 38
+                                size: activeSize
                             )
-                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                            .shadow(color: .clear, radius: 0)
-                            .id(track?.id)
-                            .transition(.opacity)
-                            .animation(TimbreMotion.contentChange(reduceMotion: reduceMotion), value: track?.id)
+                            .frame(width: activeSize, height: activeSize)
 
-                            VStack(alignment: .leading, spacing: 0) {
-                                HStack(spacing: 4) {
-                                    Text(track?.title ?? L10n.tr("Not Playing"))
-                                        .font(.subheadline.weight(.semibold))
-                                        .lineLimit(1)
-                                        .contentTransition(.opacity)
+                            if isArtworkHovered && track != nil {
+                                Color.black.opacity(0.34)
 
-                                    if let track {
-                                        let isFav = library.isFavourite(track.id)
-                                        if isFav || isTrackHovered {
-                                            favouriteButton(for: track, isFavourite: isFav)
-                                        }
-                                    }
-                                }
-                                .frame(height: 16, alignment: .leading)
-
-                                Text(subtitleText(for: track))
-                                    .font(.caption)
-                                    .foregroundStyle(.primary)
-                                    .lineLimit(1)
-                                    .frame(height: 14, alignment: .leading)
-                                    .contentTransition(.opacity)
+                                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(.white)
+                                    .shadow(color: .black.opacity(0.45), radius: 2, x: 0, y: 1)
+                                    .scaleEffect(reduceMotion ? 1.0 : 1.05)
+                                    .transition(.opacity.combined(with: .scale(scale: 0.85)))
                             }
-                            .animation(TimbreMotion.contentChange(reduceMotion: reduceMotion), value: track?.id)
-
-                            Spacer(minLength: 2)
                         }
-                        .padding(.vertical, 1)
-                        .contentShape(Rectangle())
+                        .frame(width: activeSize, height: activeSize)
+                        .clipShape(RoundedRectangle(cornerRadius: activeRadius, style: .continuous))
+                        .shadow(color: .clear, radius: 0)
+                        .contentShape(RoundedRectangle(cornerRadius: activeRadius, style: .continuous))
+                        .frame(width: hoverSize, height: hoverSize, alignment: .center)
+                        .id(track?.id)
+                        .transition(.opacity)
+                        .animation(TimbreMotion.contentChange(reduceMotion: reduceMotion), value: track?.id)
                     }
                     .buttonStyle(.plain)
+                    .disabled(track == nil)
+                    .onHover { hovering in
+                        guard track != nil else {
+                            isArtworkHovered = false
+                            return
+                        }
+                        withAnimation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.76)) {
+                            isArtworkHovered = hovering
+                        }
+                    }
+                    .onChange(of: track?.id) { _, newID in
+                        if newID == nil {
+                            isArtworkHovered = false
+                        }
+                    }
+                    .help(L10n.tr("Open Now Playing"))
                     .accessibilityLabel(L10n.tr("Open Now Playing"))
                     .contextMenu {
                         if let track {
                             TrackMenuItems(ids: [track.id], favouriteID: track.id)
                         }
                     }
+
+                    VStack(alignment: .leading, spacing: 0) {
+                        HStack(spacing: 4) {
+                            Text(track?.title ?? L10n.tr("Not Playing"))
+                                .font(.subheadline.weight(.semibold))
+                                .lineLimit(1)
+                                .contentTransition(.opacity)
+
+                            if let track {
+                                let isFav = library.isFavourite(track.id)
+                                if isFav || isTrackHovered {
+                                    favouriteButton(for: track, isFavourite: isFav)
+                                }
+                            }
+                        }
+                        .frame(height: 16, alignment: .leading)
+
+                        Text(subtitleText(for: track))
+                            .font(.caption)
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                            .frame(height: 14, alignment: .leading)
+                            .contentTransition(.opacity)
+                    }
+                    .animation(TimbreMotion.contentChange(reduceMotion: reduceMotion), value: track?.id)
+                    .onHover { isTrackHovered = $0 }
+
+                    Spacer(minLength: 2)
                 }
-                .onHover { isTrackHovered = $0 }
+                .padding(.vertical, 1)
 
                 FloatingProgressBar(
                     currentTime: player.currentTime,
@@ -150,18 +194,49 @@ struct PlayerBar: View {
                 panelToggle(L10n.tr("Lyrics"), "quote.bubble", .lyrics)
                 panelToggle(L10n.tr("Queue"), "list.bullet", .queue)
 
-                if containerWidth == 0 || Self.showsVolumeControls(forWidth: containerWidth) {
-                    volumeControls
-                }
+                volumeControls
             }
             .fixedSize(horizontal: true, vertical: false)
         }
         .padding(.horizontal, isCompactDetail ? 12 : 16)
         .padding(.vertical, 7)
-        .frame(maxWidth: 800)
+        .frame(maxWidth: Self.maxBarWidth)
         .background {
             floatingBackground(in: pillShape)
                 .allowsHitTesting(false)
+        }
+        .overlay(alignment: .trailing) {
+            if isVolumeExpanded {
+                OverlayVolumePill(
+                    volume: player.volume,
+                    isMuted: player.isMuted,
+                    isWindowTranslucent: themeManager.isWindowTranslucent,
+                    effectiveBackgroundOpacity: themeManager.effectiveBackgroundOpacity,
+                    reduceMotion: reduceMotion,
+                    onToggleMute: {
+                        player.toggleMute()
+                    },
+                    onChangeVolume: { newVal in
+                        if player.isMuted && newVal > 0.001 {
+                            player.toggleMute()
+                        }
+                        player.volume = Float(newVal)
+                    },
+                    onDismiss: {
+                        withAnimation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.84)) {
+                            isVolumeExpanded = false
+                        }
+                    }
+                )
+                .padding(.trailing, isCompactDetail ? 12 : 16)
+                .transition(.scale(scale: 0.92, anchor: .trailing).combined(with: .opacity))
+                .zIndex(20)
+            }
+        }
+        .onChange(of: canShowVolume) { _, allowed in
+            if !allowed && isVolumeExpanded {
+                isVolumeExpanded = false
+            }
         }
         .shadow(color: .black.opacity(0.06), radius: 8, x: 0, y: 0)
         .frame(minWidth: 0, maxWidth: .infinity)
@@ -226,37 +301,28 @@ struct PlayerBar: View {
     }
 
     private var volumeControls: some View {
-        let effectiveVolume = Double(player.isMuted ? 0 : player.volume)
+        let effectiveVolume = Double(player.isMuted ? 0 : min(max(player.volume, 0), 1))
         let speakerIcon: String = {
             if player.isMuted || effectiveVolume <= 0.001 { return "speaker.slash.fill" }
             if effectiveVolume < 0.34 { return "speaker.wave.1.fill" }
             if effectiveVolume < 0.67 { return "speaker.wave.2.fill" }
             return "speaker.wave.3.fill"
         }()
-        return HStack(spacing: 5) {
-            DockIconButton(
-                title: player.isMuted ? L10n.tr("Unmute") : L10n.tr("Mute"),
-                systemImage: speakerIcon,
-                font: Self.sidebarMatchingIconFont,
-                foreground: .primary,
-                isSelected: player.isMuted,
-                width: 30,
-                height: 30
-            ) {
-                player.toggleMute()
+
+        return DockIconButton(
+            title: L10n.tr("Volume"),
+            systemImage: speakerIcon,
+            font: Self.sidebarMatchingIconFont,
+            foreground: .primary,
+            isSelected: isVolumeExpanded,
+            width: isCompactDetail ? 28 : 30,
+            height: isCompactDetail ? 28 : 30
+        ) {
+            withAnimation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.84)) {
+                isVolumeExpanded = true
             }
-            NeutralVolumeSlider(
-                value: effectiveVolume,
-                onChange: { newVal in
-                    if player.isMuted && newVal > 0.001 {
-                        player.toggleMute()
-                    }
-                    player.volume = Float(newVal)
-                }
-            )
-            .frame(width: 66, height: 22)
-            .accessibilityLabel(L10n.tr("Volume"))
         }
+        .opacity(isVolumeExpanded ? 0 : 1)
         .padding(.leading, 2)
     }
 
@@ -368,52 +434,154 @@ struct PlayerBar: View {
     }
 }
 
-private struct NeutralVolumeSlider: View {
-    let value: Double
-    let onChange: (Double) -> Void
+private struct OverlayVolumePill: View {
+    let volume: Float
+    let isMuted: Bool
+    let isWindowTranslucent: Bool
+    let effectiveBackgroundOpacity: Double
+    let reduceMotion: Bool
+    let onToggleMute: () -> Void
+    let onChangeVolume: (Double) -> Void
+    let onDismiss: () -> Void
 
     @State private var isHovered = false
     @State private var isDragging = false
     @State private var dragFraction: Double = 0
+    @State private var dismissTask: Task<Void, Never>?
 
-    private var currentFraction: Double {
-        let raw = isDragging ? dragFraction : value
-        return min(max(raw, 0), 1)
+    private let sliderWidth: CGFloat = 112
+    private let pillHeight: CGFloat = 34
+
+    private var effectiveVolume: Double {
+        if isDragging {
+            return min(max(dragFraction, 0), 1)
+        }
+        return Double(isMuted ? 0 : min(max(volume, 0), 1))
+    }
+
+    private var speakerIcon: String {
+        if isMuted || effectiveVolume <= 0.001 { return "speaker.slash.fill" }
+        if effectiveVolume < 0.34 { return "speaker.wave.1.fill" }
+        if effectiveVolume < 0.67 { return "speaker.wave.2.fill" }
+        return "speaker.wave.3.fill"
     }
 
     var body: some View {
+        let shape = Capsule()
+
+        HStack(spacing: 8) {
+            Button(action: onToggleMute) {
+                Image(systemName: speakerIcon)
+                    .font(.system(size: 15, weight: .regular))
+                    .foregroundStyle(.primary)
+                    .frame(width: 28, height: 28)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .help(isMuted ? L10n.tr("Unmute") : L10n.tr("Mute"))
+            .accessibilityLabel(isMuted ? L10n.tr("Unmute") : L10n.tr("Mute"))
+
+            volumeSlider
+                .frame(width: sliderWidth, height: 22)
+        }
+        .padding(.leading, 4)
+        .padding(.trailing, 12)
+        .frame(height: pillHeight)
+        .background {
+            pillBackground(in: shape)
+        }
+        .shadow(color: .black.opacity(0.18), radius: 10, x: 0, y: 2)
+        .contentShape(shape)
+        .onHover { hovering in
+            isHovered = hovering
+            if hovering {
+                dismissTask?.cancel()
+            } else if !isDragging {
+                scheduleDismiss()
+            }
+        }
+        .onAppear {
+            scheduleDismiss(delay: 1.4)
+        }
+        .onDisappear {
+            dismissTask?.cancel()
+        }
+        .accessibilityLabel(L10n.tr("Volume"))
+    }
+
+    @ViewBuilder
+    private func pillBackground(in shape: Capsule) -> some View {
+        if #available(macOS 26.0, *) {
+            if isWindowTranslucent {
+                Color.clear
+                    .background(.regularMaterial, in: shape)
+                    .opacity(max(0.85, effectiveBackgroundOpacity))
+                    .overlay {
+                        shape.strokeBorder(Color.primary.opacity(0.20), lineWidth: 0.8)
+                    }
+            } else {
+                Color.clear
+                    .glassEffect(.regular, in: shape)
+                    .overlay {
+                        shape.strokeBorder(Color.primary.opacity(0.16), lineWidth: 0.8)
+                    }
+            }
+        } else {
+            Color.clear
+                .background(.regularMaterial, in: shape)
+                .overlay {
+                    shape.strokeBorder(Color.primary.opacity(0.18), lineWidth: 0.8)
+                }
+        }
+    }
+
+    private var volumeSlider: some View {
         GeometryReader { geo in
             let width = max(geo.size.width, 1)
-            let fillWidth = width * currentFraction
-            let trackHeight: CGFloat = (isHovered || isDragging) ? 5 : 3.5
+            let fillWidth = width * effectiveVolume
+            let trackHeight: CGFloat = isDragging ? 5.5 : 4
 
             ZStack(alignment: .leading) {
                 Capsule()
-                    .fill(Color.primary.opacity(0.18))
+                    .fill(Color.primary.opacity(0.20))
                     .frame(height: trackHeight)
 
                 Capsule()
-                    .fill(Color.primary.opacity((isHovered || isDragging) ? 0.85 : 0.65))
+                    .fill(Color.primary.opacity(isDragging ? 0.95 : 0.80))
                     .frame(width: fillWidth, height: trackHeight)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
             .contentShape(Rectangle())
-            .onHover { isHovered = $0 }
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { gesture in
+                        dismissTask?.cancel()
                         isDragging = true
                         let fraction = min(max(gesture.location.x / width, 0), 1)
                         dragFraction = fraction
-                        onChange(fraction)
+                        onChangeVolume(fraction)
                     }
                     .onEnded { gesture in
                         let fraction = min(max(gesture.location.x / width, 0), 1)
                         dragFraction = fraction
-                        onChange(fraction)
+                        onChangeVolume(fraction)
                         isDragging = false
+                        if !isHovered {
+                            scheduleDismiss()
+                        }
                     }
             )
+        }
+    }
+
+    private func scheduleDismiss(delay: TimeInterval = 0.45) {
+        dismissTask?.cancel()
+        dismissTask = Task {
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled, !isHovered, !isDragging else { return }
+            await MainActor.run {
+                onDismiss()
+            }
         }
     }
 }
