@@ -30,6 +30,10 @@ jobs:
           iconutil -c iconset "$app/Contents/Resources/AppIcon.icns" -o "$RUNNER_TEMP/Verified.iconset"
           ls "$RUNNER_TEMP/Verified.iconset"
           test -s "$RUNNER_TEMP/Verified.iconset/icon_512x512@2x.png"
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/checkvol" dist/Timbre-1.1.1.dmg
+          cmp "$app/Contents/Resources/AppIcon.icns" "$RUNNER_TEMP/checkvol/Timbre.app/Contents/Resources/AppIcon.icns"
+          codesign --verify --deep --strict "$RUNNER_TEMP/checkvol/Timbre.app"
+          hdiutil detach "$RUNNER_TEMP/checkvol"
           cd dist
           shasum -a 256 *.dmg > SHA256SUMS
       - name: Capture only Timbre windows

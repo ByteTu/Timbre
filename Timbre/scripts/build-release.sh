@@ -57,6 +57,19 @@ if [[ ! -d "$BUILT_APP" ]]; then
   exit 1
 fi
 
+# Ship every legacy ICNS representation as well as Xcode's compiled asset catalog.
+ICON_DIR="$DERIVED_DATA_DIR/Timbre.iconset"
+mkdir -p "$ICON_DIR"
+for size in 16 32 128 256 512; do
+  for scale in 1 2; do
+    suffix=""
+    if [[ "$scale" == 2 ]]; then suffix="@2x"; fi
+    cp "$ROOT_DIR/Timbre/Assets.xcassets/AppIcon.appiconset/icon-${size}@${scale}x.png" \
+      "$ICON_DIR/icon_${size}x${size}${suffix}.png"
+  done
+done
+iconutil -c icns "$ICON_DIR" -o "$BUILT_APP/Contents/Resources/AppIcon.icns"
+
 mkdir -p "$DMG_STAGE"
 ditto "$BUILT_APP" "$DMG_STAGE/${APP_NAME}.app"
 
