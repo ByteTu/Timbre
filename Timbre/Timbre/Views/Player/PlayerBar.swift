@@ -20,6 +20,7 @@ struct PlayerBar: View {
     @Environment(\.themeManager) private var themeManager
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var containerWidth: CGFloat = 0
+    @State private var trackColumnWidth: CGFloat = 0
     @State private var isArtworkHovered = false
     @State private var isTrackHovered = false
     @State private var isMoreHovered = false
@@ -149,50 +150,65 @@ struct PlayerBar: View {
                 )
                 .disabled(track == nil)
             }
-            .frame(minWidth: 90, maxWidth: 360, alignment: .leading)
+            .frame(
+                minWidth: isVolumeExpanded ? nil : 90,
+                maxWidth: isVolumeExpanded ? (trackColumnWidth > 0 ? trackColumnWidth : 360) : 360,
+                alignment: .leading
+            )
+            .frame(width: isVolumeExpanded && trackColumnWidth > 0 ? trackColumnWidth : nil, alignment: .leading)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+                if !isVolumeExpanded && width > 0 {
+                    trackColumnWidth = width
+                }
+            }
 
             HStack(spacing: 2) {
-                if let track {
-                    Menu {
-                        TrackMenuItems(ids: [track.id], favouriteID: track.id)
-                    } label: {
-                        let isHighlighted = isMoreMenuOpen
-                        Image(systemName: "ellipsis")
-                            .font(Self.sidebarMatchingIconFont)
-                            .foregroundStyle(isHighlighted ? themeManager.prominentAccentForegroundColor : .primary)
-                            .frame(width: 30, height: 30)
-                            .background {
-                                if isHighlighted {
-                                    Circle().fill(themeManager.accentColor)
-                                } else if isMoreHovered {
-                                    Circle().fill(Color.primary.opacity(0.10))
+                Group {
+                    if let track {
+                        Menu {
+                            TrackMenuItems(ids: [track.id], favouriteID: track.id)
+                        } label: {
+                            let isHighlighted = isMoreMenuOpen
+                            Image(systemName: "ellipsis")
+                                .font(Self.sidebarMatchingIconFont)
+                                .foregroundStyle(isHighlighted ? themeManager.prominentAccentForegroundColor : .primary)
+                                .frame(width: 30, height: 30)
+                                .background {
+                                    if isHighlighted {
+                                        Circle().fill(themeManager.accentColor)
+                                    } else if isMoreHovered {
+                                        Circle().fill(Color.primary.opacity(0.10))
+                                    }
                                 }
-                            }
-                            .contentShape(Circle())
+                                .contentShape(Circle())
+                        }
+                        .menuIndicator(.hidden)
+                        .buttonStyle(.borderless)
+                        .onHover { isMoreHovered = $0 }
+                        .simultaneousGesture(
+                            DragGesture(minimumDistance: 0)
+                                .onChanged { _ in
+                                    isMoreMenuOpen = true
+                                }
+                        )
+                        .onChange(of: player.currentTrack?.id) { _, _ in
+                            isMoreMenuOpen = false
+                        }
+                        .onDisappear {
+                            isMoreMenuOpen = false
+                        }
+                        .animation(TimbreMotion.microInteraction(reduceMotion: reduceMotion), value: isMoreHovered)
+                        .animation(TimbreMotion.microInteraction(reduceMotion: reduceMotion), value: isMoreMenuOpen)
+                        .help(L10n.tr("Song options"))
+                        .accessibilityLabel(L10n.tr("Song options"))
                     }
-                    .menuIndicator(.hidden)
-                    .buttonStyle(.borderless)
-                    .onHover { isMoreHovered = $0 }
-                    .simultaneousGesture(
-                        DragGesture(minimumDistance: 0)
-                            .onChanged { _ in
-                                isMoreMenuOpen = true
-                            }
-                    )
-                    .onChange(of: player.currentTrack?.id) { _, _ in
-                        isMoreMenuOpen = false
-                    }
-                    .onDisappear {
-                        isMoreMenuOpen = false
-                    }
-                    .animation(TimbreMotion.microInteraction(reduceMotion: reduceMotion), value: isMoreHovered)
-                    .animation(TimbreMotion.microInteraction(reduceMotion: reduceMotion), value: isMoreMenuOpen)
-                    .help(L10n.tr("Song options"))
-                    .accessibilityLabel(L10n.tr("Song options"))
-                }
 
-                panelToggle(L10n.tr("Lyrics"), "quote.bubble", .lyrics)
-                panelToggle(L10n.tr("Queue"), "list.bullet", .queue)
+                    panelToggle(L10n.tr("Lyrics"), "quote.bubble", .lyrics)
+                    panelToggle(L10n.tr("Queue"), "list.bullet", .queue)
+                }
+                .opacity(isVolumeExpanded ? 0 : 1)
+                .allowsHitTesting(!isVolumeExpanded)
+                .accessibilityHidden(isVolumeExpanded)
 
                 volumeControls
             }
@@ -210,8 +226,6 @@ struct PlayerBar: View {
                 OverlayVolumePill(
                     volume: player.volume,
                     isMuted: player.isMuted,
-                    isWindowTranslucent: themeManager.isWindowTranslucent,
-                    effectiveBackgroundOpacity: themeManager.effectiveBackgroundOpacity,
                     reduceMotion: reduceMotion,
                     onToggleMute: {
                         player.toggleMute()
@@ -228,7 +242,7 @@ struct PlayerBar: View {
                         }
                     }
                 )
-                .padding(.trailing, isCompactDetail ? 12 : 16)
+                .padding(.trailing, isCompactDetail ? 6 : 8)
                 .transition(.scale(scale: 0.92, anchor: .trailing).combined(with: .opacity))
                 .zIndex(20)
             }
@@ -437,20 +451,19 @@ struct PlayerBar: View {
 private struct OverlayVolumePill: View {
     let volume: Float
     let isMuted: Bool
-    let isWindowTranslucent: Bool
-    let effectiveBackgroundOpacity: Double
     let reduceMotion: Bool
     let onToggleMute: () -> Void
     let onChangeVolume: (Double) -> Void
     let onDismiss: () -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
     @State private var isHovered = false
     @State private var isDragging = false
     @State private var dragFraction: Double = 0
     @State private var dismissTask: Task<Void, Never>?
 
-    private let sliderWidth: CGFloat = 112
-    private let pillHeight: CGFloat = 34
+    private let sliderWidth: CGFloat = 66
+    private let pillHeight: CGFloat = 40
 
     private var effectiveVolume: Double {
         if isDragging {
@@ -469,12 +482,12 @@ private struct OverlayVolumePill: View {
     var body: some View {
         let shape = Capsule()
 
-        HStack(spacing: 8) {
+        HStack(spacing: 5) {
             Button(action: onToggleMute) {
                 Image(systemName: speakerIcon)
-                    .font(.system(size: 15, weight: .regular))
+                    .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(.primary)
-                    .frame(width: 28, height: 28)
+                    .frame(width: 30, height: 30)
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
@@ -482,15 +495,14 @@ private struct OverlayVolumePill: View {
             .accessibilityLabel(isMuted ? L10n.tr("Unmute") : L10n.tr("Mute"))
 
             volumeSlider
-                .frame(width: sliderWidth, height: 22)
+                .frame(width: sliderWidth, height: 26)
         }
-        .padding(.leading, 4)
-        .padding(.trailing, 12)
+        .padding(.leading, 8)
+        .padding(.trailing, 14)
         .frame(height: pillHeight)
         .background {
             pillBackground(in: shape)
         }
-        .shadow(color: .black.opacity(0.18), radius: 10, x: 0, y: 2)
         .contentShape(shape)
         .onHover { hovering in
             isHovered = hovering
@@ -509,29 +521,14 @@ private struct OverlayVolumePill: View {
         .accessibilityLabel(L10n.tr("Volume"))
     }
 
-    @ViewBuilder
     private func pillBackground(in shape: Capsule) -> some View {
-        if #available(macOS 26.0, *) {
-            if isWindowTranslucent {
-                Color.clear
-                    .background(.regularMaterial, in: shape)
-                    .opacity(max(0.85, effectiveBackgroundOpacity))
-                    .overlay {
-                        shape.strokeBorder(Color.primary.opacity(0.20), lineWidth: 0.8)
-                    }
-            } else {
-                Color.clear
-                    .glassEffect(.regular, in: shape)
-                    .overlay {
-                        shape.strokeBorder(Color.primary.opacity(0.16), lineWidth: 0.8)
-                    }
-            }
-        } else {
-            Color.clear
-                .background(.regularMaterial, in: shape)
-                .overlay {
-                    shape.strokeBorder(Color.primary.opacity(0.18), lineWidth: 0.8)
-                }
+        let fill: Color = colorScheme == .dark
+            ? Color.white.opacity(0.11)
+            : Color.black.opacity(0.065)
+
+        return ZStack {
+            shape.fill(.ultraThinMaterial).opacity(0.35)
+            shape.fill(fill)
         }
     }
 
@@ -539,15 +536,15 @@ private struct OverlayVolumePill: View {
         GeometryReader { geo in
             let width = max(geo.size.width, 1)
             let fillWidth = width * effectiveVolume
-            let trackHeight: CGFloat = isDragging ? 5.5 : 4
+            let trackHeight: CGFloat = isDragging ? 7 : 5
 
             ZStack(alignment: .leading) {
                 Capsule()
-                    .fill(Color.primary.opacity(0.20))
+                    .fill(Color.primary.opacity(0.16))
                     .frame(height: trackHeight)
 
                 Capsule()
-                    .fill(Color.primary.opacity(isDragging ? 0.95 : 0.80))
+                    .fill(Color.primary.opacity(isDragging ? 0.96 : 0.88))
                     .frame(width: fillWidth, height: trackHeight)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
