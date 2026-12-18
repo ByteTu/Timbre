@@ -1,0 +1,58 @@
+name: Compile Mac icon catalog
+on:
+  push:
+    branches: [assets/icon-1.1.1]
+    paths: [.github/workflows/icon-assets.yml]
+permissions:
+  contents: write
+jobs:
+  icons:
+    runs-on: macos-26-intel
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          cd Timbre/Timbre/Assets.xcassets/AppIcon.appiconset
+          cat > "$RUNNER_TEMP/icon.swift" <<'SWIFT'
+          import AppKit
+          let original = NSImage(contentsOfFile: "AppIcon.png")!
+          let catalog = URL(fileURLWithPath: "Contents.json")
+          var root = try JSONSerialization.jsonObject(with: Data(contentsOf: catalog)) as! [String:Any]
+          var images = root["images"] as! [[String:String]]
+          for i in images.indices {
+              let pt = Int(images[i]["size"]!.split(separator: "x")[0])!
+              let scale = Int(images[i]["scale"]!.prefix(1))!
+              let pixels = pt * scale
+              let name = "icon-\(pt)@\(scale)x.png"
+              let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: pixels, pixelsHigh: pixels, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+              let gc = NSGraphicsContext(bitmapImageRep: rep)!
+              NSGraphicsContext.saveGraphicsState()
+              NSGraphicsContext.current = gc
+              let ctx = gc.cgContext
+              ctx.clear(CGRect(x: 0, y: 0, width: pixels, height: pixels))
+              let factor = CGFloat(pixels)/1024
+              ctx.scaleBy(x: factor, y: factor)
+              let tile = NSRect(x: 100, y: 100, width: 824, height: 824)
+              let mask = NSBezierPath(roundedRect: tile, xRadius: 184, yRadius: 184)
+              ctx.setShadow(offset: CGSize(width: 0,height: -12), blur: 24, color: NSColor.black.withAlphaComponent(0.22).cgColor)
+              NSColor.white.setFill()
+              mask.fill()
+              ctx.setShadow(offset: .zero, blur: 0, color: nil)
+              mask.addClip()
+              gc.imageInterpolation = .high
+              original.draw(in: NSRect(x: 60,y: 60,width: 904,height: 904))
+              NSGraphicsContext.restoreGraphicsState()
+              precondition(rep.colorAt(x: 0,y: 0)!.alphaComponent < 0.01)
+              precondition(rep.colorAt(x: pixels/2,y: pixels/2)!.alphaComponent > 0.99)
+              try rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: name))
+              images[i]["filename"] = name
+          }
+          root["images"] = images
+          try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted,.sortedKeys]).write(to: catalog)
+          SWIFT
+          swift "$RUNNER_TEMP/icon.swift"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Contents.json icon-*.png
+          git commit -m "Generate ten Mac icon sizes with inset tile and transparent corners"
+          git push origin HEAD:assets/icon-1.1.1
