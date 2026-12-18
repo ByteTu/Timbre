@@ -22,7 +22,7 @@ jobs:
         env:
           MAC_ARCHS: "arm64 x86_64"
         run: |
-          bash scripts/build-release.sh "1.1.0"
+          bash scripts/build-release.sh "1.1.0" || { grep -E "error:" dist/build-macos.log || true; exit 1; }
           lipo -archs build/ReleaseMac/Build/Products/Release/Timbre.app/Contents/MacOS/Timbre
           lipo build/ReleaseMac/Build/Products/Release/Timbre.app/Contents/MacOS/Timbre -verify_arch arm64 x86_64
           cd dist

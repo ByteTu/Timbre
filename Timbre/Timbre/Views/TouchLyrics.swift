@@ -15,7 +15,7 @@ final class BarOptions {
     struct Style: Codable, Equatable {
         var mode = 0, alignment = 1, theme = 0, weight = 1
         var spacing = 0.5, glow = 0.1, zoom = 0.0, transition = 0.18
-        var animation = 1, fps = 0, margin = 12.0, feather = 24.0
+        var transitionMode = 1, fps = 0, margin = 12.0, feather = 24.0
         var smart = true, dots = false, pauseTimeout = false
         var tap = false, twice = false, forward = false, back = false, hold = false
         var offsets: [String:Int] = [:]
@@ -44,7 +44,7 @@ final class BarOptions {
         if UserDefaults.standard.data(forKey: "touchLyrics.style2") == nil {
             style.mode = values.karaoke ? 0 : 1
             style.weight = values.bold ? 2 : 1
-            style.animation = values.fade ? 1 : 0
+            style.transitionMode = values.fade ? 1 : 0
             if values.sung != 0x30D158 || values.background != 0 { style.theme = 9 }
         }
     }
@@ -163,7 +163,7 @@ struct TouchLyricsSettings: View {
             VStack(spacing: 12) {
                 DisclosureGroup("动画效果", isExpanded: $motion) {
                     VStack {
-                        Picker("换句", selection: $options.style.animation) {
+                        Picker("换句", selection: $options.style.transitionMode) {
                             Text("无动画").tag(0)
                             Text("淡入淡出").tag(1)
                             Text("垂直滑动").tag(2)

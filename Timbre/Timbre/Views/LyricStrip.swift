@@ -3,16 +3,24 @@ import SwiftUI
 import CoreText
 
 struct StripPreview: NSViewRepresentable {
-    func makeNSView(context: Context) -> LyricStrip { LyricStrip(frame: .zero) }
+    func makeNSView(context: Context) -> LyricStrip {
+        let view = LyricStrip(frame: .zero)
+        installPreviewTimer(view, context: context)
+        return view
+    }
     func updateNSView(_ view: LyricStrip, context: Context) { view.needsDisplay = true }
 
     static let demo = Karaoke("[00:00]晚风轻轻吹过你的发梢\n[00:04]沿着星光走过长街，看远处的灯火一点一点亮起来，直到清晨第一缕阳光落在窗前", duration: 13)
     final class Coordinator {
         var timer: Timer?
-        deinit { timer?.invalidate() }
+
     }
     func makeCoordinator() -> Coordinator { Coordinator() }
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView: LyricStrip, context: Context) -> CGSize? {
+    static func dismantleNSView(_ nsView: LyricStrip, coordinator: Coordinator) {
+        coordinator.timer?.invalidate()
+        coordinator.timer = nil
+    }
+    private func installPreviewTimer(_ nsView: LyricStrip, context: Context) {
         if context.coordinator.timer == nil {
             let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak nsView] _ in
                 MainActor.assumeIsolated {
@@ -24,7 +32,9 @@ struct StripPreview: NSViewRepresentable {
             context.coordinator.timer = timer
             RunLoop.main.add(timer, forMode: .common)
         }
-        return CGSize(width: proposal.width ?? 360, height: 38)
+    }
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: LyricStrip, context: Context) -> CGSize? {
+        CGSize(width: proposal.width ?? 360, height: 38)
     }
 }
 
@@ -108,11 +118,11 @@ final class LyricStrip: NSView {
         pulse = 0.65 + 0.35 * sin(time * 5)
         if let row = frame?.0 {
             let half = min(s.transition / 2, (row.end - row.start) / 3)
-            if half > 0 && (s.animation == 1 || s.animation == 2) {
+            if half > 0 && (s.transitionMode == 1 || s.transitionMode == 2) {
                 let incoming = max(0, 1 - (time - row.start) / half)
                 let outgoing = max(0, 1 - (row.end - time) / half)
                 opacity = max(0.08, 1 - max(incoming,outgoing))
-                if s.animation == 2 { lift = (outgoing - incoming) * 14 }
+                if s.transitionMode == 2 { lift = (outgoing - incoming) * 14 }
             }
         } else if dots { opacity = pulse }
         needsDisplay = true
@@ -125,7 +135,11 @@ final class LyricStrip: NSView {
         bg.setFill()
         bounds.fill()
         guard !phrase.isEmpty, let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let box = visibleRect.insetBy(dx: s.margin, dy: 0)
+        var viewport = visibleRect
+        if let root = window?.contentView {
+            viewport = viewport.intersection(convert(root.bounds, from: root))
+        }
+        let box = viewport.insetBy(dx: s.margin, dy: 0)
         guard box.width > 0 else { return }
         let key = "\(v.font):\(s.weight):\(v.size):\(s.spacing)"
         if cachedFont != key || cachedText != phrase {
@@ -193,7 +207,7 @@ final class LyricStrip: NSView {
             if focus { drawRange(-3, a, ink.withAlphaComponent(0.60)) }
             drawRange(focus ? a : -3, focus ? b : edge, ink, focus: focus)
             if s.glow > 0, position < Double(offsets.count-1) {
-                let strength = s.animation == 3 ? pulse : 1.0
+                let strength = s.transitionMode == 3 ? pulse : 1.0
                 let center = CGPoint(x: x + (focus ? (a+b)/2 : edge), y: box.midY)
                 NSGradient(starting: ink.withAlphaComponent(s.glow * strength), ending: ink.withAlphaComponent(0))?
                     .draw(fromCenter: center, radius: 0, toCenter: center, radius: 18, options: [])
