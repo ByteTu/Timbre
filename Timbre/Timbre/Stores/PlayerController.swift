@@ -69,6 +69,7 @@ final class PlayerController {
     private(set) var isPlaying = false
     private(set) var duration: TimeInterval = 0
     private(set) var currentTime: TimeInterval = 0
+    var lyricClock: TimeInterval { isLoaded ? engine.currentTime : currentTime }
     var errorMessage: String?
     private(set) var sleepMode: SleepMode = .off
     var eq: EQSettings {

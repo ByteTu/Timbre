@@ -232,6 +232,7 @@ struct TimbreMacApp: App {
                 .background {
                     MainWindowAccessor { window in
                         appDelegate.attach(to: window)
+                        BarDriver.shared.start(model.player)
                     }
                 }
                 .environment(model.library)

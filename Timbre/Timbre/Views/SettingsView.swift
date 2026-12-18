@@ -48,6 +48,7 @@ struct SettingsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 appearanceSectionCard
+                TouchLyricsSettings()
                 librarySectionCard
                 artistSplittingSectionCard
                 aboutSectionCard
