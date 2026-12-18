@@ -34,7 +34,32 @@ final class BarDriver: NSObject {
     private var loading: Task<Void, Never>?
     private var presented: Bool?
     private var started = false
-    private let strip = LyricStrip(frame: .zero)
+    private let panel = PlaybackStrip(hardware: true)
+    private var strip: LyricStrip { panel.lyrics }
+    @ObservationIgnored private var displayed: (Karaoke.Line, Double)?
+    @ObservationIgnored private var displayTime = 0.0
+    @ObservationIgnored private var displayDots = false
+    private var testStart: TimeInterval?
+    private var sourceStatus = "正在读取歌词"
+    var testing: Bool { testStart != nil }
+
+    func toggleTest() {
+        testStart = testing ? nil : ProcessInfo.processInfo.systemUptime
+        suspended = false
+        lastConfig = nil
+        updateBar()
+    }
+
+    func mirror(to preview: LyricStrip) {
+        preview.displayFrame(displayed, time: displayTime, dots: displayDots)
+    }
+
+    private func render(_ frame: (Karaoke.Line, Double)?, at time: Double, dots: Bool) {
+        displayed = frame
+        displayTime = time
+        displayDots = dots
+        strip.displayFrame(frame, time: time, dots: dots)
+    }
     private let bar = NSTouchBar()
 
     private(set) var trackID: String?
@@ -45,59 +70,21 @@ final class BarDriver: NSObject {
     private var lastConfig: BarOptions.Values?
     private var lastStyle: BarOptions.Style?
     private(set) var geometry = "播放时显示 Touch Bar 实际布局"
-    private var layoutAlignment = -1
     private var lastNext = false
     private var lastClock = -1.0
 
-    private let controlsID = NSTouchBarItem.Identifier("Timbre.transport")
-    private let lyricsID = NSTouchBarItem.Identifier("Timbre.localLyrics")
-    private let playButton = NSButton()
-    private var controlsVisible = false
     private(set) var playing = false
 
     @objc func toggle() {
         player?.togglePlayPause()
         syncButtons()
     }
-    @objc private func previousButton() { skip(false) }
-    @objc private func nextButton() { skip(true) }
-
     private func syncButtons() {
         let state = player?.isPlaying == true
-        guard state != playing || playButton.image == nil else { return }
-        lastConfig = nil
-        playing = state
-        let label = state ? "暂停" : "播放"
-        playButton.image = NSImage(systemSymbolName: state ? "pause.fill" : "play.fill",
-                                   accessibilityDescription: label)
-        playButton.setAccessibilityLabel(label)
+        if playing != state { lastConfig = nil; playing = state }
+        panel.sync(controls: BarOptions.shared.transport, playing: state, enabled: player?.currentTrack != nil)
     }
 
-    private func makeTransport() -> NSCustomTouchBarItem {
-        let item = NSCustomTouchBarItem(identifier: controlsID)
-        let stack = NSStackView()
-        stack.orientation = .horizontal
-        stack.spacing = 3
-        stack.alignment = .centerY
-        func add(_ button: NSButton, _ symbol: String, _ name: String, _ action: Selector) {
-            button.title = ""
-            button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: name)
-            button.setAccessibilityLabel(name)
-            button.imagePosition = .imageOnly
-            button.bezelStyle = .rounded
-            button.target = self
-            button.action = action
-            button.widthAnchor.constraint(equalToConstant: button === playButton ? 49 : 43).isActive = true
-            stack.addArrangedSubview(button)
-        }
-        add(NSButton(), "backward.end.fill", "上一曲", #selector(previousButton))
-        add(playButton, "play.fill", "播放", #selector(toggle))
-        add(NSButton(), "forward.end.fill", "下一曲", #selector(nextButton))
-        stack.setContentCompressionResistancePriority(.required, for: .horizontal)
-        item.view = stack
-        item.visibilityPriority = .high
-        return item
-    }
     func skip(_ forward: Bool) {
         if forward { player?.next() } else { player?.previousTrack() }
         syncButtons()
@@ -132,14 +119,11 @@ final class BarDriver: NSObject {
         guard timer == nil else { return }
         let id = NSTouchBarItem.Identifier("Timbre.localLyrics")
         let item = NSCustomTouchBarItem(identifier: id)
-        strip.configureHardware()
-        item.view = strip
+        item.view = panel
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(wake),
             name: NSWorkspace.didWakeNotification, object: nil)
-        bar.templateItems = [item, makeTransport()]
+        bar.templateItems = [item]
         bar.defaultItemIdentifiers = [id]
-        // The principal item is centered independently of the text alignment.
-        // Trailing/leading flexible space anchors a short allocation to the chosen side.
         item.visibilityPriority = .high
         NotificationCenter.default.addObserver(self, selector: #selector(stop),
             name: NSApplication.willTerminateNotification, object: nil)
@@ -178,20 +162,26 @@ final class BarDriver: NSObject {
         song = Karaoke("")
         suspended = false
         lastConfig = nil
-        strip.displayFrame(nil, time: 0, dots: false)
+        render(nil, at: 0, dots: false)
         strip.needsDisplay = true
         if !keepTransport { dismiss() }
     }
 
     private func load(_ url: URL) {
         file = url
-        status = "正在读取同名 LRC"
+        sourceStatus = "正在读取同名 LRC"
+        status = sourceStatus
         loading = Task {
             let data = await Task.detached(priority: .utility) {
                 try? Data(contentsOf: url)
             }.value
             guard !Task.isCancelled else { return }
-            if let data, let text = LRCParser.decode(data) { song = Karaoke(text, smart: smart, duration: player?.duration ?? 0) }
+            if let data, let text = LRCParser.decode(data) {
+                song = Karaoke(text, smart: smart, duration: player?.duration ?? 0)
+                sourceStatus = song.lines.isEmpty ? "LRC 缺少有效时间戳" : "已读取定时歌词"
+            } else {
+                sourceStatus = data == nil ? "未找到或无法读取同名 LRC" : "无法解码 LRC"
+            }
             lastConfig = nil
             loading = nil
         }
@@ -205,6 +195,7 @@ final class BarDriver: NSObject {
         let transport = options.transport
         if trackID != player.currentTrack?.id {
             clearLyrics(keepTransport: transport && player.currentTrack != nil)
+            testStart = nil
             trackID = player.currentTrack?.id
             started = false
             pausedAt = nil
@@ -226,7 +217,7 @@ final class BarDriver: NSObject {
             if pausedAt != nil { pausedAt = nil }
         } else if pausedAt == nil { pausedAt = Date() }
         let expired = s.pauseTimeout && (pausedAt?.timeIntervalSinceNow ?? 0) <= -30
-        guard player.isPlaying || (!expired && (transport || (started && v.keepPaused))) else {
+        guard testing || player.isPlaying || (!expired && (transport || (started && v.keepPaused))) else {
             dismiss()
             schedule(0.25)
             if status != "等待播放" { status = "等待播放" }
@@ -242,16 +233,11 @@ final class BarDriver: NSObject {
             smart = s.smart
             load(url)
         }
-        guard loading == nil || transport else { return }
-        if layoutAlignment != s.alignment || transport != controlsVisible {
-            dismiss()
-            var ids: [NSTouchBarItem.Identifier] = transport ? [controlsID] : []
-            if s.alignment == 2 { ids.append(.flexibleSpace) }
-            ids.append(lyricsID)
-            if s.alignment == 0 { ids.append(.flexibleSpace) }
-            bar.defaultItemIdentifiers = ids
-            layoutAlignment = s.alignment
-            controlsVisible = transport
+        guard loading == nil || transport || testing else { return }
+        let sample = testStart.map { ProcessInfo.processInfo.systemUptime - $0 }
+        if let sample, sample >= 8 {
+            testStart = nil
+            lastConfig = nil
         }
         let clock = player.lyricClock + (v.offset + Double(s.offsets[track.id] ?? 0)) / 1000
         guard clock.isFinite else { return }
@@ -261,17 +247,18 @@ final class BarDriver: NSObject {
         if !player.isPlaying { schedule(0.25) }
         if presented != nil {
             let area = strip.viewport
-            let measured = area.width > 0 ? "可见宽度 \(Int(area.width)) pt · 歌词可用 \(max(0, Int(area.width - 2 * s.margin))) pt" : "等待系统分配显示区域"
+            let measured = panel.window != nil && area.width > 0 ? "整栏 \(Int(panel.bounds.width)) pt · 歌词区 \(Int(area.width)) pt" : "等待系统分配显示区域"
             if geometry != measured { geometry = measured }
         }
-        if lastNext == options.showNext && !player.isPlaying && lastClock == clock && lastConfig == v && lastStyle == s && presented != nil { return }
+        if !testing && lastNext == options.showNext && !player.isPlaying && lastClock == clock && lastConfig == v && lastStyle == s && presented != nil { return }
         let showLine = player.isPlaying || v.keepPaused
-        let frame = showLine ? song.frame(at: clock, duration: player.duration) : nil
+        let frame = testing ? StripPreview.demo.frame(at: sample ?? 0, duration: 13) :
+            (showLine ? song.frame(at: clock, duration: player.duration) : nil)
         let dots = showLine && s.dots && timed && frame == nil
         if !transport && frame == nil && v.restore && !dots {
             dismiss()
             schedule(timed && player.isPlaying ? 0.1 : 0.25)
-            let message = timed ? "等待下一句" : "未找到同名定时 LRC"
+            let message = timed ? "等待下一句" : sourceStatus
             if status != message { status = message }
             return
         }
@@ -284,15 +271,18 @@ final class BarDriver: NSObject {
             presented = v.full
             status = "已请求显示 · 若被系统收起，请点重新加载"
         }
-        if transport {
-            let message = !timed ? "仅播放控制 · 未读取到定时歌词" : (playing ? "播放中" : "已暂停")
-            if status != message { status = message }
-        }
-        schedule(player.isPlaying && timed ? (frame == nil && !dots ? 0.1 : 1.0 / Double(rate)) : 0.25)
+        let message: String
+        if testing { message = "测试歌词 · 8 秒后恢复" }
+        else if !timed { message = sourceStatus }
+        else if frame == nil { message = showLine ? "已读取歌词 · 等待下一句" : "已暂停 · 歌词已隐藏" }
+        else if panel.window != nil && strip.bounds.width < 60 { message = "歌词区域宽度不足" }
+        else { message = playing ? "当前歌曲 · 播放中" : "当前歌曲 · 已暂停" }
+        if status != message { status = message }
+        schedule(testing ? 1.0 / 30 : player.isPlaying && timed ? (frame == nil && !dots ? 0.1 : 1.0 / Double(rate)) : 0.25)
         lastNext = options.showNext
         lastClock = clock
         lastConfig = v
         lastStyle = s
-        strip.displayFrame(frame, time: clock + song.offset, dots: dots)
+        render(frame, at: testing ? (sample ?? 0) : clock + song.offset, dots: dots)
     }
 }

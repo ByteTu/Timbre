@@ -2,18 +2,100 @@ import AppKit
 import SwiftUI
 import CoreText
 
+// One custom item makes controls and lyrics indivisible to AppKit.
+// Neither the buttons nor the text request an independent Touch Bar slot.
+final class PlaybackStrip: NSView {
+    let lyrics = LyricStrip(frame: .zero)
+    private let previous = NSButton()
+    private let play = NSButton()
+    private let next = NSButton()
+    private var controls = true
+    private var playing: Bool?
+    private var active: Bool?
+
+    init(hardware: Bool) {
+        super.init(frame: NSRect(x: 0, y: 0, width: 320, height: 30))
+        addSubview(lyrics)
+        if hardware {
+            lyrics.configureHardware()
+            setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            setContentHuggingPriority(.defaultLow, for: .horizontal)
+            let preferFill = widthAnchor.constraint(equalToConstant: 1085)
+            preferFill.priority = .init(rawValue: 490)
+            preferFill.isActive = true
+            let minimum = widthAnchor.constraint(greaterThanOrEqualToConstant: 220)
+            minimum.priority = .init(rawValue: 999)
+            minimum.isActive = true
+        }
+        func add(_ button: NSButton, _ symbol: String, _ label: String, _ action: Selector) {
+            button.title = ""
+            button.imagePosition = .imageOnly
+            button.bezelStyle = .rounded
+            button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+            button.setAccessibilityLabel(label)
+            button.action = action
+            button.target = self
+            addSubview(button)
+        }
+        add(previous, "backward.end.fill", "上一曲", #selector(back))
+        add(play, "play.fill", "播放", #selector(toggle))
+        add(next, "forward.end.fill", "下一曲", #selector(forward))
+        needsLayout = true
+    }
+    required init?(coder: NSCoder) { fatalError("PlaybackStrip requires programmatic construction") }
+    override var intrinsicContentSize: NSSize { NSSize(width: 320, height: 30) }
+    @objc private func back() { BarDriver.shared.skip(false) }
+    @objc private func toggle() { BarDriver.shared.toggle() }
+    @objc private func forward() { BarDriver.shared.skip(true) }
+
+    func sync(controls visible: Bool, playing state: Bool, enabled: Bool) {
+        if controls != visible {
+            controls = visible
+            for button in [previous, play, next] { button.isHidden = !visible }
+            needsLayout = true
+            needsDisplay = true
+        }
+        if active != enabled {
+            active = enabled
+            for button in [previous, play, next] { button.isEnabled = enabled }
+        }
+        if playing != state {
+            playing = state
+            let label = state ? "暂停" : "播放"
+            play.image = NSImage(systemSymbolName: state ? "pause.fill" : "play.fill", accessibilityDescription: label)
+            play.setAccessibilityLabel(label)
+        }
+    }
+    override func layout() {
+        super.layout()
+        let reserved = StripLayout.buttonArea(width: bounds.width, enabled: controls)
+        if controls {
+            let w = max(0, floor((reserved - 10) / 3))
+            let h = min(bounds.height, 30)
+            for (index, button) in [previous, play, next].enumerated() {
+                button.frame = NSRect(x: 2 + CGFloat(index) * (w + 3), y: (bounds.height - h)/2, width: w, height: h)
+            }
+        }
+        lyrics.frame = NSRect(x: reserved, y: 0, width: bounds.width - reserved, height: bounds.height)
+        lyrics.needsDisplay = true
+    }
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.black.setFill()
+        bounds.fill()
+    }
+}
+
 struct StripPreview: NSViewRepresentable {
     let showControls: Bool
-    func makeNSView(context: Context) -> LyricStrip {
-        let view = LyricStrip(frame: .zero)
-        view.previewInset = showControls ? 138 : 0
-        view.displayFrame(Self.demo.frame(at: 1, duration: 13), time: 1, dots: false)
+    func makeNSView(context: Context) -> PlaybackStrip {
+        let view = PlaybackStrip(hardware: false)
+        view.sync(controls: showControls, playing: false, enabled: false)
         installPreviewTimer(view, context: context)
         return view
     }
-    func updateNSView(_ view: LyricStrip, context: Context) {
-        view.previewInset = showControls ? 138 : 0
-        view.needsDisplay = true
+    func updateNSView(_ view: PlaybackStrip, context: Context) {
+        let driver = BarDriver.shared
+        view.sync(controls: showControls, playing: driver.playing, enabled: driver.trackID != nil)
     }
 
     static let demo = Karaoke("[00:00]晚风轻轻吹过你的发梢\n[00:04]沿着星光走过长街，看远处的灯火一点一点亮起来，直到清晨第一缕阳光落在窗前", duration: 13)
@@ -23,25 +105,31 @@ struct StripPreview: NSViewRepresentable {
 
     }
     func makeCoordinator() -> Coordinator { Coordinator() }
-    static func dismantleNSView(_ nsView: LyricStrip, coordinator: Coordinator) {
+    static func dismantleNSView(_ nsView: PlaybackStrip, coordinator: Coordinator) {
         coordinator.timer?.invalidate()
         coordinator.timer = nil
     }
-    private func installPreviewTimer(_ nsView: LyricStrip, context: Context) {
+    private func installPreviewTimer(_ nsView: PlaybackStrip, context: Context) {
         if context.coordinator.timer == nil {
             let start = context.coordinator.start
             let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak nsView] _ in
                 MainActor.assumeIsolated {
                     guard let view = nsView, view.window != nil, !view.bounds.isEmpty else { return }
                     let t = (ProcessInfo.processInfo.systemUptime - start).truncatingRemainder(dividingBy: 13)
-                    view.displayFrame(Self.demo.frame(at: t, duration: 13), time: t, dots: false)
+                    let driver = BarDriver.shared
+                    view.sync(controls: BarOptions.shared.transport, playing: driver.playing, enabled: driver.trackID != nil)
+                    if driver.trackID != nil {
+                        driver.mirror(to: view.lyrics)
+                    } else {
+                        view.lyrics.displayFrame(Self.demo.frame(at: t, duration: 13), time: t, dots: false)
+                    }
                 }
             }
             context.coordinator.timer = timer
             RunLoop.main.add(timer, forMode: .common)
         }
     }
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView: LyricStrip, context: Context) -> CGSize? {
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: PlaybackStrip, context: Context) -> CGSize? {
         CGSize(width: proposal.width ?? 360, height: 38)
     }
 }
@@ -65,29 +153,8 @@ final class LyricStrip: NSView {
     private var following = ""
     private var nextLine: CTLine?
     private var cachedNext = ""
-    var previewInset: CGFloat = 0
-    private var hardware = false
-    var viewport: NSRect {
-        if !hardware { return bounds.divided(atDistance: min(bounds.width, previewInset), from: .minXEdge).remainder }
-        var area = visibleRect
-        if let root = window?.contentView {
-            area = area.intersection(convert(root.bounds, from: root))
-        }
-        return area.isEmpty ? .zero : area
-    }
-
-    override var intrinsicContentSize: NSSize {
-        NSSize(width: hardware ? 1085 : NSView.noIntrinsicMetric, height: 30)
-    }
+    var viewport: NSRect { bounds }
     func configureHardware() {
-        hardware = true
-        invalidateIntrinsicContentSize()
-        setContentHuggingPriority(.defaultLow, for: .horizontal)
-        setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        // Prefer filling the strip, but let AppKit reserve space for system items.
-        let expand = widthAnchor.constraint(greaterThanOrEqualToConstant: 1085)
-        expand.priority = .init(rawValue: 749)
-        expand.isActive = true
         allowedTouchTypes = [.direct]
         let one = NSClickGestureRecognizer(target: self, action: #selector(clickOnce))
         let two = NSClickGestureRecognizer(target: self, action: #selector(clickTwice))
@@ -159,7 +226,7 @@ final class LyricStrip: NSView {
         bg.setFill()
         bounds.fill()
         guard !phrase.isEmpty, let ctx = NSGraphicsContext.current?.cgContext else { return }
-        var box = viewport.insetBy(dx: s.margin, dy: 0)
+        var box = viewport.insetBy(dx: StripLayout.inset(width: bounds.width, requested: s.margin), dy: 0)
         guard box.width > 0 else { return }
         let key = "\(v.font):\(s.weight):\(v.size):\(s.spacing)"
         if cachedFont != key || cachedText != phrase || cachedNext != following {

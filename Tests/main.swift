@@ -57,3 +57,16 @@ for total in [340.0, 480, 685, 1004, 1085] {
     }
 }
 print("Transport width and lyric follow checks passed")
+
+for width in [180.0, 240, 320, 480, 685, 1004, 1085] {
+    for enabled in [true, false] {
+        let buttons = StripLayout.buttonArea(width: width, enabled: enabled)
+        let remaining = width - buttons
+        let lyrics = remaining - 2 * StripLayout.inset(width: remaining, requested: 40)
+        precondition(lyrics >= width * 0.39)
+        precondition(enabled ? buttons > 0 && buttons <= 148 : buttons == 0)
+        let x = StripLayout.origin(width: lyrics, text: 980, edge: 620, alignment: 1, scroll: true)
+        precondition(x + 620 >= 0 && x + 620 <= lyrics)
+    }
+}
+print("Shared item layout tests passed")

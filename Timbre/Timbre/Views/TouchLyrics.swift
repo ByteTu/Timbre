@@ -86,16 +86,6 @@ struct TouchLyricsSettings: View {
     @State private var advanced = false
     private var driver: BarDriver { .shared }
 
-    private func previewButton(_ symbol: String, _ label: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 14, weight: .semibold))
-                .frame(width: 40, height: 28)
-                .foregroundStyle(.white)
-                .background(Color.white.opacity(0.17), in: RoundedRectangle(cornerRadius: 6))
-        }.buttonStyle(.plain).accessibilityLabel(Text(label)).help(label)
-            .disabled(driver.trackID == nil)
-    }
-
     var body: some View {
         VStack(spacing: 14) {
             GroupBox {
@@ -106,19 +96,13 @@ struct TouchLyricsSettings: View {
                 }
                 StripPreview(showControls: options.transport)
                     .frame(height: 38)
-                    .overlay(alignment: .leading) {
-                        if options.transport {
-                            HStack(spacing: 4) {
-                                previewButton("backward.end.fill", "上一曲") { driver.skip(false) }
-                                previewButton(driver.playing ? "pause.fill" : "play.fill", driver.playing ? "暂停" : "播放") { driver.toggle() }
-                                previewButton("forward.end.fill", "下一曲") { driver.skip(true) }
-                            }.padding(.horizontal, 5).frame(height: 38).background(Color.black)
-                        }
-                    }
                     .clipShape(RoundedRectangle(cornerRadius: 8))
                 HStack {
-                    Text("循环示例 · " + driver.status).font(.caption).foregroundStyle(.secondary)
+                    Text(driver.trackID == nil ? "循环示例 · " + driver.status : driver.status).font(.caption).foregroundStyle(.secondary)
                     Spacer()
+                    if driver.trackID != nil && options.values.enabled {
+                        Button(driver.testing ? "结束测试" : "测试歌词") { driver.toggleTest() }
+                    }
                     Button("重新加载并显示") { driver.reload() }
                 }
             }

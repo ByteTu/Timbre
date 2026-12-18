@@ -108,6 +108,16 @@ struct Karaoke {
 }
 
 enum StripLayout {
+    // Use the actual allocation after macOS reserves the Control Strip.
+    static func buttonArea(width: Double, enabled: Bool) -> Double {
+        guard enabled else { return 0 }
+        return min(148, max(0, width * 0.48))
+    }
+
+    static func inset(width: Double, requested: Double) -> Double {
+        min(max(0, requested), max(0, width * 0.12))
+    }
+
     // Shrink only near-fitting lines. Longer lines retain the chosen font and scroll.
     static func fit(width: Double, text: Double) -> Double {
         guard text > width, width > 0, width >= text * 0.91 else { return 1 }

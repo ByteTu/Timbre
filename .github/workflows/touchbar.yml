@@ -1,7 +1,7 @@
 name: Touch Bar DMG
 on:
   push:
-    branches: [feature/touchbar-1.2]
+    branches: [fix/touchbar-1.2.1]
   workflow_dispatch:
 permissions:
   contents: read
@@ -23,7 +23,7 @@ jobs:
         env:
           MAC_ARCHS: "arm64 x86_64"
         run: |
-          bash scripts/build-release.sh "1.2.0" || { grep -E "error:" dist/build-macos.log || true; exit 1; }
+          bash scripts/build-release.sh "1.2.1" || { grep -E "error:" dist/build-macos.log || true; exit 1; }
           lipo -archs build/ReleaseMac/Build/Products/Release/Timbre.app/Contents/MacOS/Timbre
           lipo build/ReleaseMac/Build/Products/Release/Timbre.app/Contents/MacOS/Timbre -verify_arch arm64 x86_64
           app=build/ReleaseMac/Build/Products/Release/Timbre.app
@@ -31,7 +31,7 @@ jobs:
           iconutil -c iconset "$app/Contents/Resources/AppIcon.icns" -o "$RUNNER_TEMP/Verified.iconset"
           ls "$RUNNER_TEMP/Verified.iconset"
           test -s "$RUNNER_TEMP/Verified.iconset/icon_512x512@2x.png"
-          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/checkvol" dist/Timbre-1.2.0.dmg
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/checkvol" dist/Timbre-1.2.1.dmg
           cmp "$app/Contents/Resources/AppIcon.icns" "$RUNNER_TEMP/checkvol/Timbre.app/Contents/Resources/AppIcon.icns"
           codesign --verify --deep --strict "$RUNNER_TEMP/checkvol/Timbre.app"
           ditto "$RUNNER_TEMP/checkvol/Timbre.app" ../Timbre.app
