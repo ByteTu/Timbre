@@ -127,33 +127,9 @@ private struct ForceHideTitlebarSeparatorModifier: ViewModifier {
     }
 
     private func scheduleHide() {
+        guard !transitionActive else { return }
         let target = hostWindow ?? NSApp.keyWindow ?? NSApp.mainWindow
         TitlebarSeparatorHider.hideSeparators(in: target)
-        DispatchQueue.main.async {
-            let resolved = hostWindow ?? NSApp.keyWindow ?? NSApp.mainWindow
-            TitlebarSeparatorHider.hideSeparators(in: resolved)
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.36) {
-            let resolved = hostWindow ?? NSApp.keyWindow ?? NSApp.mainWindow
-            TitlebarSeparatorHider.hideSeparators(in: resolved)
-        }
-    }
-}
-
-/// GPU-composited smooth transition container for FullPlayerView:
-/// uses opacity + gentle scale without heavy layout reflow or vertical slide stalls.
-private struct SmoothFullPlayerTransitionModifier: ViewModifier {
-    let isPresented: Bool
-    let reduceMotion: Bool
-
-    func body(content: Content) -> some View {
-        let scale: CGFloat = reduceMotion ? 1.0 : (isPresented ? 1.0 : 0.968)
-        let blurRadius: CGFloat = reduceMotion ? 0 : (isPresented ? 0 : 6)
-        content
-            .opacity(isPresented ? 1.0 : 0.0)
-            .scaleEffect(scale, anchor: .center)
-            .blur(radius: blurRadius)
-            .compositingGroup()
     }
 }
 
@@ -170,14 +146,18 @@ struct RootView: View {
     @State private var localShowPlayer: Bool
     @State private var isPlayerOverlayVisible: Bool
     @State private var isFullPlayerAnimatingIn: Bool
+    @State private var isPlayerDismissing: Bool = false
     @State private var didApplyInitialPlayerState = false
     @State private var showCompactLyrics = false
     @State private var previousNonQueueTab: AppTab? = nil
     @State private var isPlayerTransitionActive = false
+    @State private var transitionGeneration: UInt64 = 0
     @State private var transitionResetTask: Task<Void, Never>?
     @State private var presentAnimationTask: Task<Void, Never>?
     @State private var activeLayout: AppLayout
     @State private var lastTrackedWidth: CGFloat = 0
+    @State private var overlayHeight: CGFloat = 0
+    @State private var transitionTravelHeight: CGFloat = 600
     private let fixedLayout: AppLayout?
     private let initialShowPlayer: Bool
 
@@ -188,14 +168,21 @@ struct RootView: View {
         _localShowPlayer = State(initialValue: showPlayer)
         _isPlayerOverlayVisible = State(initialValue: showPlayer)
         _isFullPlayerAnimatingIn = State(initialValue: showPlayer)
+        _isPlayerDismissing = State(initialValue: false)
         initialShowPlayer = showPlayer
         fixedLayout = layout
         _activeLayout = State(initialValue: layout ?? .sidebar)
     }
 
     private func setPlayerPresented(_ presented: Bool) {
+        transitionGeneration &+= 1
+        let generation = transitionGeneration
+
         transitionResetTask?.cancel()
         presentAnimationTask?.cancel()
+
+        let currentTravel = max(overlayHeight, transitionTravelHeight, 600)
+        transitionTravelHeight = currentTravel
 
         var peerTx = Transaction()
         peerTx.animation = nil
@@ -213,47 +200,49 @@ struct RootView: View {
             var mountTx = Transaction()
             mountTx.animation = nil
             withTransaction(mountTx) {
+                isPlayerDismissing = false
                 isFullPlayerAnimatingIn = false
-                isPlayerOverlayVisible = true
+                isPlayerOverlayVisible = false
             }
 
             presentAnimationTask = Task { @MainActor in
                 await Task.yield()
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, generation == transitionGeneration else { return }
                 let enterAnim: Animation = reduceMotion
-                    ? .easeOut(duration: 0.16)
-                    : .timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.24)
+                    ? .easeOut(duration: 0.18)
+                    : .timingCurve(0.22, 0.88, 0.32, 1.0, duration: 0.36)
                 withAnimation(enterAnim) {
+                    isPlayerOverlayVisible = true
                     isFullPlayerAnimatingIn = true
                 }
             }
         } else {
-            let exitAnim: Animation = reduceMotion
-                ? .easeOut(duration: 0.14)
-                : .timingCurve(0.32, 0.0, 0.24, 1.0, duration: 0.18)
-            withAnimation(exitAnim) {
-                isFullPlayerAnimatingIn = false
+            var dismissTx = Transaction()
+            dismissTx.animation = nil
+            dismissTx.disablesAnimations = true
+            withTransaction(dismissTx) {
+                isPlayerDismissing = true
             }
-            presentAnimationTask = Task { @MainActor in
-                let delayMs: UInt64 = reduceMotion ? 150 : 190
-                try? await Task.sleep(for: .milliseconds(delayMs))
-                guard !Task.isCancelled, !localShowPlayer else { return }
-                var unmountTx = Transaction()
-                unmountTx.animation = nil
-                withTransaction(unmountTx) {
-                    isPlayerOverlayVisible = false
-                }
+
+            let exitAnim: Animation = reduceMotion
+                ? .easeInOut(duration: 0.18)
+                : .timingCurve(0.32, 0.0, 0.22, 1.0, duration: 0.32)
+            withAnimation(exitAnim) {
+                isPlayerOverlayVisible = false
+                isFullPlayerAnimatingIn = false
             }
         }
 
         transitionResetTask = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(280))
-            guard !Task.isCancelled else { return }
+            let resetMs: UInt64 = presented ? 440 : 400
+            try? await Task.sleep(for: .milliseconds(resetMs))
+            guard !Task.isCancelled, generation == transitionGeneration else { return }
             var resetTx = Transaction()
             resetTx.animation = nil
             resetTx.disablesAnimations = true
             withTransaction(resetTx) {
                 isPlayerTransitionActive = false
+                isPlayerDismissing = false
             }
         }
     }
@@ -267,6 +256,9 @@ struct RootView: View {
     }
 
     private func syncResolvedLayout(for size: CGSize) {
+        if size.height.isFinite, size.height > 0 {
+            overlayHeight = size.height
+        }
         guard fixedLayout == nil else {
             activeLayout = fixedLayout ?? .sidebar
             return
@@ -334,19 +326,18 @@ struct RootView: View {
             }
 
             if isInWindowPlayerActive {
+                let playerTransition: AnyTransition = reduceMotion
+                    ? .opacity
+                    : .move(edge: .bottom)
+
                 fullPlayerView {
                     dismissInWindowPlayer()
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Color(red: 0.10, green: 0.08, blue: 0.14))
                 .ignoresSafeArea()
-                .modifier(
-                    SmoothFullPlayerTransitionModifier(
-                        isPresented: isFullPlayerAnimatingIn,
-                        reduceMotion: reduceMotion
-                    )
-                )
-                .allowsHitTesting(isFullPlayerAnimatingIn)
+                .transition(playerTransition)
+                .allowsHitTesting(localShowPlayer)
                 .zIndex(2)
             }
 
@@ -360,6 +351,7 @@ struct RootView: View {
                 .zIndex(3)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
         .ignoresSafeArea()
         .modifier(
             ForceHideTitlebarSeparatorModifier(
