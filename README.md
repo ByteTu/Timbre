@@ -2,26 +2,26 @@
 
 Timbre 是一款用 Swift 开发的 macOS 本地音乐播放器。播放音乐时，Touch Bar 左侧提供上一曲、播放或暂停、下一曲，右侧显示同步染色的歌词。切换到其他应用后也可以继续显示歌词。
 
-**[下载 v1.2.0 通用安装包](https://github.com/ByteTu/Timbre/releases/download/v1.2.0/Timbre-1.2.0.dmg)** · [发布说明与校验文件](https://github.com/ByteTu/Timbre/releases/tag/v1.2.0) · [歌词版源码](https://github.com/ByteTu/Timbre/tree/v1.2.0)
+**[下载 v1.2.1 通用安装包](https://github.com/ByteTu/Timbre/releases/download/v1.2.1/Timbre-1.2.1.dmg)** · [发布说明与校验文件](https://github.com/ByteTu/Timbre/releases/tag/v1.2.1) · [歌词版源码](https://github.com/ByteTu/Timbre/tree/v1.2.1)
 
 > 需要 macOS 15.6 或更高版本，支持 Intel 和 Apple 芯片。歌词显示需要配备 Touch Bar 的 MacBook Pro。跨应用显示依赖未公开的 macOS 接口，新版布局和手势仍需在实体 Touch Bar 上验证。
 
 ## 界面预览
 
-下面是云端 Mac 运行 v1.2.0 时截取的设置窗口。黑色预览条使用与 Touch Bar 相同的歌词绘制代码，展示循环示例。
+下面是云端 Mac 运行 v1.2.1 时截取的设置窗口。未选择歌曲时预览条循环展示示例。选中歌曲后，预览和实体栏使用同一个组件与同一帧歌词数据。
 
-![Touch Bar 歌词设置与实时预览](docs/images/lyrics-1.2.0.png)
+![Touch Bar 歌词设置与实时预览](docs/images/lyrics-1.2.1.png)
 
 <details>
 <summary>查看字体、排版和高级设置</summary>
 
-![字体与排版](docs/images/controls-1.2.0.png)
+![字体与排版](docs/images/controls-1.2.1.png)
 
 </details>
 
 ## 安装与使用
 
-1. 打开下载的 `Timbre-1.2.0.dmg`，将 Timbre 拖入「应用程序」。此版本使用临时签名，未经 Apple 公证。更新前建议保留原版备份。
+1. 打开下载的 `Timbre-1.2.1.dmg`，将 Timbre 拖入「应用程序」。此版本使用临时签名，未经 Apple 公证。更新前建议保留原版备份。
 2. 将音乐和同名的 `.lrc` 文件放在同一文件夹，例如 `星夜.flac` 和 `星夜.lrc`。
 3. 在 Timbre 的「设置」中添加该音乐文件夹，播放歌曲。
 4. 打开「设置」→「Touch Bar 歌词」，确认「启用 Touch Bar」已打开。想让歌词在后台继续显示，请展开「全局显示与高级设置」，打开「切换应用后继续显示（实验性）」。
@@ -33,6 +33,12 @@ Timbre 是一款用 Swift 开发的 macOS 本地音乐播放器。播放音乐�
 - 前奏、间奏或没有 LRC 时仍保留按钮。若打开「暂停 30 秒后恢复系统栏」，超时后整条会收起。
 - 关闭「播放控制」可恢复纯歌词模式，并可设置无歌词时恢复系统栏。
 - 略超宽的歌词会缩小最多 9%。长句跟随演唱位置滚动，掠过边缘时渐隐。开启「空位显示下一句」后，仅在右侧空间足够时显示小号预告。
+
+### 看到按钮却没有歌词时
+
+1. 播放歌曲，打开「设置」→「Touch Bar 歌词」，点击「测试歌词」。测试不会切歌，8 秒后自动恢复，也可以提前结束。
+2. 若实体栏能显示测试文字，等测试结束后查看状态。若提示未读取到同名 LRC，请检查音乐文件和歌词是否位于同一目录、文件名是否完全相同，再点「重新加载并显示」。若提示缺少有效时间戳，请检查文件内容。「等待下一句」表示已经读取歌词，但当前时间没有可显示的句子。
+3. 如果设置中有测试文字而实体栏没有，展开「全局显示与高级设置」，记录整栏和歌词区的宽度。关闭「播放控制」对比显示结果。
 
 ## 歌词如何跟着音乐变色
 
@@ -77,15 +83,15 @@ Touch Bar 直接读取同名本地 LRC 文件，无需联网搜索歌词。播�
 
 ## 从源码构建
 
-要构建与下载版对应的代码，请在安装了 Xcode 26 的 Mac 上检出 `v1.2.0` 标签。
+要构建与下载版对应的代码，请在安装了 Xcode 26 的 Mac 上检出 `v1.2.1` 标签。
 
 ```bash
-git clone --branch v1.2.0 --depth 1 https://github.com/ByteTu/Timbre.git
+git clone --branch v1.2.1 --depth 1 https://github.com/ByteTu/Timbre.git
 cd Timbre/Timbre
-MAC_ARCHS="arm64 x86_64" bash scripts/build-release.sh 1.2.0
+MAC_ARCHS="arm64 x86_64" bash scripts/build-release.sh 1.2.1
 ```
 
-安装包生成在当前目录的 `dist/Timbre-1.2.0.dmg`。可查看[云端构建与歌词计时测试记录](https://github.com/ByteTu/Timbre/actions/runs/50310938071)。
+安装包生成在当前目录的 `dist/Timbre-1.2.1.dmg`。可查看[云端构建与歌词计时测试记录](https://github.com/ByteTu/Timbre/actions/runs/50322269451)。
 
 ## 致谢与许可
 
