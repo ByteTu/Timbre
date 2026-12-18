@@ -24,7 +24,7 @@ struct Karaoke {
     var offset = 0.0
 
     init(_ source: String) {
-        if let tag = source.lowercased().firstMatch(of: /\[offset:\s*([+-]?[0-9]+)\]/),
+        if let tag = source.lowercased().firstMatch(of: #/\[offset:\s*([+-]?[0-9]+)\]/#),
            let ms = Int(tag.1) { offset = Double(ms) / 1000 }
         var anchors: [String: Double] = [:]
         for row in LRCParser.parse(source).lines {
@@ -33,7 +33,7 @@ struct Karaoke {
             let anchor = anchors[row.text] ?? start
             anchors[row.text] = anchor
             var cursor = row.text.startIndex
-            for match in row.text.matches(of: /<([0-9]{1,3}):([0-9]{1,2})(?:[.:]([0-9]{1,3}))?>/) {
+            for match in row.text.matches(of: #/<([0-9]{1,3}):([0-9]{1,2})(?:[.:]([0-9]{1,3}))?>/#) {
                 line.text += String(row.text[cursor..<match.range.lowerBound])
                 cursor = match.range.upperBound
                 let seconds = Double(match.1)! * 60 + Double(match.2)!
