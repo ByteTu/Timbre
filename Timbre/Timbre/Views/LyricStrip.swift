@@ -3,16 +3,23 @@ import SwiftUI
 import CoreText
 
 struct StripPreview: NSViewRepresentable {
+    let showControls: Bool
     func makeNSView(context: Context) -> LyricStrip {
         let view = LyricStrip(frame: .zero)
+        view.previewInset = showControls ? 138 : 0
+        view.displayFrame(Self.demo.frame(at: 1, duration: 13), time: 1, dots: false)
         installPreviewTimer(view, context: context)
         return view
     }
-    func updateNSView(_ view: LyricStrip, context: Context) { view.needsDisplay = true }
+    func updateNSView(_ view: LyricStrip, context: Context) {
+        view.previewInset = showControls ? 138 : 0
+        view.needsDisplay = true
+    }
 
     static let demo = Karaoke("[00:00]晚风轻轻吹过你的发梢\n[00:04]沿着星光走过长街，看远处的灯火一点一点亮起来，直到清晨第一缕阳光落在窗前", duration: 13)
     final class Coordinator {
         var timer: Timer?
+        let start = ProcessInfo.processInfo.systemUptime
 
     }
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -22,10 +29,11 @@ struct StripPreview: NSViewRepresentable {
     }
     private func installPreviewTimer(_ nsView: LyricStrip, context: Context) {
         if context.coordinator.timer == nil {
+            let start = context.coordinator.start
             let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak nsView] _ in
                 MainActor.assumeIsolated {
-                    guard let view = nsView, view.window != nil, !view.visibleRect.isEmpty else { return }
-                    let t = ProcessInfo.processInfo.systemUptime.truncatingRemainder(dividingBy: 13)
+                    guard let view = nsView, view.window != nil, !view.bounds.isEmpty else { return }
+                    let t = (ProcessInfo.processInfo.systemUptime - start).truncatingRemainder(dividingBy: 13)
                     view.displayFrame(Self.demo.frame(at: t, duration: 13), time: t, dots: false)
                 }
             }
@@ -57,8 +65,10 @@ final class LyricStrip: NSView {
     private var following = ""
     private var nextLine: CTLine?
     private var cachedNext = ""
+    var previewInset: CGFloat = 0
     private var hardware = false
     var viewport: NSRect {
+        if !hardware { return bounds.divided(atDistance: min(bounds.width, previewInset), from: .minXEdge).remainder }
         var area = visibleRect
         if let root = window?.contentView {
             area = area.intersection(convert(root.bounds, from: root))

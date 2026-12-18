@@ -104,14 +104,18 @@ struct TouchLyricsSettings: View {
                     Spacer()
                     Toggle("播放控制", isOn: $options.transport)
                 }
-                HStack(spacing: 4) {
-                    if options.transport {
-                        previewButton("backward.end.fill", "上一曲") { driver.skip(false) }
-                        previewButton(driver.playing ? "pause.fill" : "play.fill", driver.playing ? "暂停" : "播放") { driver.toggle() }
-                        previewButton("forward.end.fill", "下一曲") { driver.skip(true) }
+                StripPreview(showControls: options.transport)
+                    .frame(height: 38)
+                    .overlay(alignment: .leading) {
+                        if options.transport {
+                            HStack(spacing: 4) {
+                                previewButton("backward.end.fill", "上一曲") { driver.skip(false) }
+                                previewButton(driver.playing ? "pause.fill" : "play.fill", driver.playing ? "暂停" : "播放") { driver.toggle() }
+                                previewButton("forward.end.fill", "下一曲") { driver.skip(true) }
+                            }.padding(.horizontal, 5).frame(height: 38).background(Color.black)
+                        }
                     }
-                    StripPreview().frame(maxWidth: .infinity).frame(height: 38).clipped()
-                }.padding(.horizontal, 5).background(Color.black).clipShape(RoundedRectangle(cornerRadius: 8))
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
                 HStack {
                     Text("循环示例 · " + driver.status).font(.caption).foregroundStyle(.secondary)
                     Spacer()

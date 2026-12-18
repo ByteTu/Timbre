@@ -96,7 +96,13 @@ jobs:
               fi
               sleep 3
               screencapture -x -o -l "$id" "$file"
-              ./readText "$file"
+              ./readText "$file" | tee recognized.txt
+              if ! grep -Eq '晚风|轻轻|发梢|星光|长街|远处|灯火|清晨|窗前|阳光' recognized.txt; then
+                sleep 2
+                screencapture -x -o -l "$id" "$file"
+                ./readText "$file" | tee recognized.txt
+                grep -Eq '晚风|轻轻|发梢|星光|长街|远处|灯火|清晨|窗前|阳光' recognized.txt
+              fi
               if [ "$tab" = settings ]; then
                 ./scroll "$id"
                 sleep 2
