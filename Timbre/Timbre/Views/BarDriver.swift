@@ -1,4 +1,5 @@
 import AppKit
+import CoreImage
 import ObjectiveC
 import Observation
 
@@ -36,12 +37,53 @@ final class BarDriver: NSObject {
     private let strip = LyricStrip(frame: .zero)
     private let bar = NSTouchBar()
 
+    private(set) var trackID: String?
+    private var pausedAt: Date?
+    private var suspended = false
+    private var smart = true
+    private var artwork: String?
+    private var lastConfig: BarOptions.Values?
+    private var lastStyle: BarOptions.Style?
+    private var lastClock = -1.0
+
+    func toggle() { player?.togglePlayPause() }
+    func skip(_ forward: Bool) {
+        if forward { player?.next() } else { player?.previous() }
+    }
+    func suspend() {
+        suspended = true
+        dismiss()
+        status = "已收起，换歌或重新加载后恢复"
+    }
+
+    private func coverColor(_ image: NSImage?) -> NSColor? {
+        guard let data = image?.tiffRepresentation, let input = CIImage(data: data),
+              let filter = CIFilter(name: "CIAreaAverage", parameters: [
+                kCIInputImageKey: input, "inputExtent": CIVector(cgRect: input.extent)
+              ]), let output = filter.outputImage else { return nil }
+        var pixels = [UInt8](repeating: 0, count: 4)
+        CIContext().render(output, toBitmap: &pixels, rowBytes: 4,
+                           bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
+                           format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB())
+        let base = NSColor(srgbRed: CGFloat(pixels[0])/255, green: CGFloat(pixels[1])/255,
+                           blue: CGFloat(pixels[2])/255, alpha: 1)
+        return NSColor(calibratedHue: base.hueComponent, saturation: min(0.85, base.saturationComponent * 1.6),
+                       brightness: max(0.92, base.brightnessComponent), alpha: 1)
+    }
+
+    @objc private func wake() {
+        if !suspended { reload() }
+    }
+
     func start(_ controller: PlayerController) {
         player = controller
         guard timer == nil else { return }
         let id = NSTouchBarItem.Identifier("Timbre.localLyrics")
         let item = NSCustomTouchBarItem(identifier: id)
+        strip.configureHardware()
         item.view = strip
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(wake),
+            name: NSWorkspace.didWakeNotification, object: nil)
         bar.templateItems = [item]
         bar.defaultItemIdentifiers = [id]
         bar.principalItemIdentifier = id
@@ -67,7 +109,7 @@ final class BarDriver: NSObject {
 
     private func dismiss() {
         if presented != nil { ModalBar.dismiss(bar) }
-        presented = nil
+        if presented != nil { presented = nil }
     }
 
     func reload() {
@@ -75,7 +117,9 @@ final class BarDriver: NSObject {
         loading = nil
         file = nil
         song = Karaoke("")
-        strip.phrase = ""
+        suspended = false
+        lastConfig = nil
+        strip.displayFrame(nil, time: 0, dots: false)
         strip.needsDisplay = true
         dismiss()
     }
@@ -88,41 +132,69 @@ final class BarDriver: NSObject {
                 try? Data(contentsOf: url)
             }.value
             guard !Task.isCancelled else { return }
-            if let data, let text = LRCParser.decode(data) { song = Karaoke(text) }
+            if let data, let text = LRCParser.decode(data) { song = Karaoke(text, smart: smart, duration: player?.duration ?? 0) }
             loading = nil
         }
     }
 
     @objc private func updateBar() {
-        let v = BarOptions.shared.values
-        guard let player, v.enabled, v.global || NSApp.isActive,
-              let track = player.currentTrack, let audio = player.library.url(for: track) else {
-            if file != nil { reload() }
+        let options = BarOptions.shared
+        let v = options.values, s = options.style
+        guard let player else { return }
+        if trackID != player.currentTrack?.id {
+            reload()
+            trackID = player.currentTrack?.id
             started = false
+            pausedAt = nil
+        }
+        guard v.enabled, let track = player.currentTrack, let audio = player.library.url(for: track) else {
+            if file != nil { reload() }
             schedule(0.25)
-            status = v.enabled ? "等待播放或返回前台" : "已关闭"
+            let message = v.enabled ? "等待播放" : "已关闭"
+            if status != message { status = message }
             return
         }
-        if player.isPlaying { started = true }
-        guard player.isPlaying || (started && v.keepPaused) else {
+        if suspended || (!v.global && !NSApp.isActive) {
             dismiss()
             schedule(0.25)
-            status = "等待播放"
             return
         }
+        if player.isPlaying {
+            if !started { started = true }
+            if pausedAt != nil { pausedAt = nil }
+        } else if pausedAt == nil { pausedAt = Date() }
+        let expired = s.pauseTimeout && (pausedAt?.timeIntervalSinceNow ?? 0) <= -30
+        guard player.isPlaying || (started && v.keepPaused && !expired) else {
+            dismiss()
+            schedule(0.25)
+            if status != "等待播放" { status = "等待播放" }
+            return
+        }
+        if s.theme == 8 && artwork != track.artworkKey {
+            artwork = track.artworkKey
+            options.cover = coverColor(artwork.flatMap { player.library.artwork.image(forKey: $0) })
+        }
         let url = audio.deletingPathExtension().appendingPathExtension("lrc")
-        if file != url {
+        if file != url || smart != s.smart {
             reload()
+            smart = s.smart
             load(url)
         }
         guard loading == nil else { return }
-        let t = player.lyricClock + v.offset / 1000
-        guard t.isFinite else { return }
-        let frame = song.frame(at: t, duration: player.duration)
-        schedule(player.isPlaying && !song.lines.isEmpty ? 1.0 / 30 : 0.25)
-        if frame == nil && v.restore {
+        let clock = player.lyricClock + (v.offset + Double(s.offsets[track.id] ?? 0)) / 1000
+        guard clock.isFinite else { return }
+        let timed = !song.lines.isEmpty
+        let auto = ProcessInfo.processInfo.isLowPowerModeEnabled ? 30 : 60
+        let rate = s.fps == 0 ? auto : s.fps
+        if !player.isPlaying { schedule(0.25) }
+        if !player.isPlaying && lastClock == clock && lastConfig == v && lastStyle == s && presented != nil { return }
+        let frame = song.frame(at: clock, duration: player.duration)
+        let dots = s.dots && timed && frame == nil
+        if frame == nil && v.restore && !dots {
             dismiss()
-            status = song.lines.isEmpty ? "未找到同名定时 LRC" : "等待下一句"
+            schedule(timed && player.isPlaying ? 0.1 : 0.25)
+            let message = timed ? "等待下一句" : "未找到同名定时 LRC"
+            if status != message { status = message }
             return
         }
         if presented != v.full {
@@ -134,14 +206,10 @@ final class BarDriver: NSObject {
             presented = v.full
             status = "已请求显示 · 若被系统收起，请点重新加载"
         }
-        strip.phrase = frame?.0.text ?? ""
-        strip.position = frame?.1 ?? 0
-        strip.opacity = 1
-        if v.fade, let line = frame?.0 {
-            let now = t + song.offset
-            let next = song.lines.first { $0.start > now }?.start ?? player.duration
-            strip.opacity = max(0, min(1, (now - line.start) / 0.10, (next - now) / 0.10))
-        }
-        strip.needsDisplay = true
+        schedule(player.isPlaying && timed ? 1.0 / Double(rate) : 0.25)
+        lastClock = clock
+        lastConfig = v
+        lastStyle = s
+        strip.displayFrame(frame, time: clock + song.offset, dots: dots)
     }
 }

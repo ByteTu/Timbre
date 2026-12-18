@@ -11,3 +11,20 @@ precondition(abs(enhanced.frame(at: 3.4, duration: 18)!.1 - 1.5) < 0.001)
 precondition(enhanced.frame(at: 11.9, duration: 18)?.1 == 1)
 precondition(Karaoke("untimed").lines.isEmpty)
 print("LRC timing checks passed")
+for width in [480.0, 685, 1004, 1085, 1370] {
+    let center = StripLayout.origin(width: width, text: 180, edge: 70, alignment: 1, scroll: true)
+    precondition(center + 90 == width / 2)
+    var previous = 0.0
+    for x in stride(from: 0.0, through: 1800, by: 1) {
+        let origin = StripLayout.origin(width: width, text: 1800, edge: x, alignment: 1, scroll: true)
+        precondition(origin <= previous && origin >= width - 1800)
+        if x <= width * 0.55 { precondition(origin == 0) }
+        previous = origin
+    }
+    precondition(previous == width - 1800)
+}
+let smart = Karaoke("[00:00]Hi 星，夜！\n[00:25]再见", smart: true, duration: 29)
+precondition(smart.frame(at: 15, duration: 29) == nil)
+precondition(smart.frame(at: 26, duration: 29)?.1 == 0.5)
+precondition(enhanced.frame(at: 6, duration: 18) == nil)
+print("Layout and interlude checks passed")

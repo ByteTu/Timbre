@@ -1,7 +1,7 @@
 name: Touch Bar DMG
 on:
   push:
-    branches: [feature/touchbar-lyrics]
+    branches: [feature/touchbar-1.1]
   workflow_dispatch:
 permissions:
   contents: read
@@ -22,11 +22,72 @@ jobs:
         env:
           MAC_ARCHS: "arm64 x86_64"
         run: |
-          bash scripts/build-release.sh "1.0.$GITHUB_RUN_NUMBER"
+          bash scripts/build-release.sh "1.1.0"
           lipo -archs build/ReleaseMac/Build/Products/Release/Timbre.app/Contents/MacOS/Timbre
           lipo build/ReleaseMac/Build/Products/Release/Timbre.app/Contents/MacOS/Timbre -verify_arch arm64 x86_64
           cd dist
           shasum -a 256 *.dmg > SHA256SUMS
+      - name: Capture only Timbre windows
+        run: |
+          ditto Timbre/build/ReleaseMac/Build/Products/Release/Timbre.app Timbre.app
+          codesign --force --deep --sign - Timbre.app
+          mkdir screens
+          cat > window.swift <<'SWIFT'
+          import Cocoa
+          let pid = Int32(CommandLine.arguments[1])!
+          NSRunningApplication(processIdentifier: pid)?.activate(options: [])
+          sleep(1)
+          let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as! [[String:Any]]
+          for w in windows where w["kCGWindowOwnerPID"] as? Int32 == pid {
+              guard let box = w["kCGWindowBounds"] as? [String:Any], (box["Width"] as? Double ?? 0) > 600,
+                    (box["Height"] as? Double ?? 0) > 400 else { continue }
+              print(w["kCGWindowNumber"]!)
+              exit(0)
+          }
+          exit(1)
+          SWIFT
+          swiftc window.swift -o window
+          cat > scroll.swift <<'SWIFT'
+          import Cocoa
+          let id = CGWindowID(CommandLine.arguments[1])!
+          let windows = CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as! [[String:Any]]
+          let box = windows[0]["kCGWindowBounds"] as! [String:Double]
+          let point = CGPoint(x: box["X"]! + box["Width"]! * 0.7, y: box["Y"]! + box["Height"]! * 0.45)
+          CGWarpMouseCursorPosition(point)
+          usleep(300000)
+          let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -240, wheel2: 0, wheel3: 0)!
+          event.location = point
+          event.post(tap: .cghidEventTap)
+          SWIFT
+          swiftc scroll.swift -o scroll
+          cat > read.swift <<'SWIFT'
+          import Vision
+          let request = VNRecognizeTextRequest()
+          request.recognitionLanguages = ["zh-Hans","en-US"]
+          try VNImageRequestHandler(url: URL(fileURLWithPath:CommandLine.arguments[1])).perform([request])
+          print((request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator:" "))
+          SWIFT
+          swiftc read.swift -o readText
+          for tab in settings; do
+            for theme in Light Dark; do
+              defaults write -g AppleInterfaceStyle -string "$theme"
+              file="screens/$tab-$theme.png"
+              ./Timbre.app/Contents/MacOS/Timbre -AppleLanguages '(zh-Hans)' -AppleInterfaceStyle "$theme" -settings.touchTab YES -appNavigation.sidebarSelection "$tab" -NSQuitAlwaysKeepsWindows NO > app.log 2>&1 &
+              pid=$!
+              sleep 5
+              id=$(./window "$pid") || { tail -30 app.log; exit 1; }
+              screencapture -x -o -l "$id" "$file"
+              ./readText "$file"
+              if [ "$tab" = settings ]; then
+                ./scroll "$id"
+                sleep 2
+                screencapture -x -o -l "$id" "screens/controls-$theme.png"
+                ./readText "screens/controls-$theme.png"
+              fi
+              kill "$pid"
+              wait "$pid" || true
+            done
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: Timbre-TouchBar-universal
@@ -34,3 +95,4 @@ jobs:
           path: |
             Timbre/dist/*.dmg
             Timbre/dist/SHA256SUMS
+            screens/*.png

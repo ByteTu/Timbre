@@ -1,0 +1,214 @@
+import AppKit
+import SwiftUI
+import CoreText
+
+struct StripPreview: NSViewRepresentable {
+    func makeNSView(context: Context) -> LyricStrip { LyricStrip(frame: .zero) }
+    func updateNSView(_ view: LyricStrip, context: Context) { view.needsDisplay = true }
+
+    static let demo = Karaoke("[00:00]晚风轻轻吹过你的发梢\n[00:04]沿着星光走过长街，看远处的灯火一点一点亮起来，直到清晨第一缕阳光落在窗前", duration: 13)
+    final class Coordinator {
+        var timer: Timer?
+        deinit { timer?.invalidate() }
+    }
+    func makeCoordinator() -> Coordinator { Coordinator() }
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: LyricStrip, context: Context) -> CGSize? {
+        if context.coordinator.timer == nil {
+            let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak nsView] _ in
+                MainActor.assumeIsolated {
+                    guard let view = nsView, view.window != nil, !view.visibleRect.isEmpty else { return }
+                    let t = ProcessInfo.processInfo.systemUptime.truncatingRemainder(dividingBy: 13)
+                    view.displayFrame(Self.demo.frame(at: t, duration: 13), time: t, dots: false)
+                }
+            }
+            context.coordinator.timer = timer
+            RunLoop.main.add(timer, forMode: .common)
+        }
+        return CGSize(width: proposal.width ?? 360, height: 38)
+    }
+}
+
+final class LyricStrip: NSView {
+    private var phrase = ""
+    private var position = 0.0
+    private var opacity = 1.0
+    private var lift = 0.0
+    private var pulse = 1.0
+    private var line: CTLine?
+    private var offsets = [CGFloat]()
+    private var cachedFont = ""
+    private var cachedText = ""
+    private var lastOrigin: CGFloat?
+    private var lastTime = -1.0
+    private var lastStart = -1.0
+    private var interval = 0.0
+    private var currentWidth = 0.0
+    private var isDots = false
+
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: NSView.noIntrinsicMetric, height: 30)
+    }
+    func configureHardware() {
+        setContentHuggingPriority(.init(rawValue: 1), for: .horizontal)
+        setContentCompressionResistancePriority(.init(rawValue: 1), for: .horizontal)
+        // A weak expansion preference lets the system choose the actual available width.
+        let expand = widthAnchor.constraint(equalToConstant: 1085)
+        expand.priority = .init(rawValue: 2)
+        expand.isActive = true
+        allowedTouchTypes = [.direct]
+        let one = NSClickGestureRecognizer(target: self, action: #selector(clickOnce))
+        let two = NSClickGestureRecognizer(target: self, action: #selector(clickTwice))
+        two.numberOfClicksRequired = 2
+        let hold = NSPressGestureRecognizer(target: self, action: #selector(press(_:)))
+        let swipe = NSPanGestureRecognizer(target: self, action: #selector(pan(_:)))
+        for recognizer in [one, two, hold, swipe] as [NSGestureRecognizer] {
+            recognizer.allowedTouchTypes = [.direct]
+            addGestureRecognizer(recognizer)
+        }
+    }
+    private var pendingTap: Task<Void,Never>?
+    @objc private func clickOnce() {
+        let style = BarOptions.shared.style
+        guard style.tap else { return }
+        pendingTap?.cancel()
+        pendingTap = Task {
+            if style.twice { try? await Task.sleep(for: .milliseconds(350)) }
+            if !Task.isCancelled { BarDriver.shared.toggle() }
+        }
+    }
+    @objc private func clickTwice() {
+        let o = BarOptions.shared
+        guard o.style.twice else { return }
+        pendingTap?.cancel()
+        o.select((o.style.theme + 1) % BarOptions.palette.count)
+    }
+    @objc private func press(_ sender: NSPressGestureRecognizer) {
+        if sender.state == .began && BarOptions.shared.style.hold { BarDriver.shared.suspend() }
+    }
+    @objc private func pan(_ sender: NSPanGestureRecognizer) {
+        guard sender.state == .ended else { return }
+        let x = sender.translation(in: self).x
+        let s = BarOptions.shared.style
+        if x < -40 && s.forward { BarDriver.shared.skip(true) }
+        if x > 40 && s.back { BarDriver.shared.skip(false) }
+    }
+
+    func displayFrame(_ frame: (Karaoke.Line, Double)?, time: Double, dots: Bool) {
+        let s = BarOptions.shared.style
+        interval = time - lastTime
+        let start = frame?.0.start ?? -1
+        if start != lastStart || interval < 0 || interval > 0.25 { lastOrigin = nil }
+        lastStart = start
+        lastTime = time
+        phrase = frame?.0.text ?? (dots ? "•  •  •" : "")
+        isDots = frame == nil && dots
+        position = frame?.1 ?? (time * 2).truncatingRemainder(dividingBy: 7)
+        opacity = 1
+        lift = 0
+        pulse = 0.65 + 0.35 * sin(time * 5)
+        if let row = frame?.0 {
+            let half = min(s.transition / 2, (row.end - row.start) / 3)
+            if half > 0 && (s.animation == 1 || s.animation == 2) {
+                let incoming = max(0, 1 - (time - row.start) / half)
+                let outgoing = max(0, 1 - (row.end - time) / half)
+                opacity = max(0.08, 1 - max(incoming,outgoing))
+                if s.animation == 2 { lift = (outgoing - incoming) * 14 }
+            }
+        } else if dots { opacity = pulse }
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let options = BarOptions.shared
+        let v = options.values, s = options.style
+        let bg = BarOptions.color(v.background)
+        bg.setFill()
+        bounds.fill()
+        guard !phrase.isEmpty, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let box = visibleRect.insetBy(dx: s.margin, dy: 0)
+        guard box.width > 0 else { return }
+        let key = "\(v.font):\(s.weight):\(v.size):\(s.spacing)"
+        if cachedFont != key || cachedText != phrase {
+            let font = NSFontManager.shared.font(withFamily: v.font, traits: s.weight == 2 ? .boldFontMask : [],
+                                                weight: [5,6,9][s.weight], size: v.size)
+                ?? NSFont.systemFont(ofSize: v.size, weight: [NSFont.Weight.regular, .medium, .bold][s.weight])
+            let attributes: [NSAttributedString.Key:Any] = [
+                .font: font, .kern: s.spacing,
+                NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true
+            ]
+            let built = CTLineCreateWithAttributedString(NSAttributedString(string: phrase, attributes: attributes))
+            line = built
+            offsets = phrase.indices.map { CTLineGetOffsetForStringIndex(built, $0.utf16Offset(in: phrase), nil) }
+            offsets.append(CTLineGetOffsetForStringIndex(built, phrase.utf16.count, nil))
+            cachedFont = key
+            cachedText = phrase
+            lastOrigin = nil
+        }
+        guard let line, offsets.count > 1 else { return }
+        var ascent: CGFloat = 0, descent: CGFloat = 0
+        let width = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, nil))
+        let index = max(0, min(offsets.count - 2, Int(position)))
+        let a = offsets[index], b = offsets[index+1]
+        let edge = a + (b - a) * max(0, min(1, position - Double(index)))
+        var origin = StripLayout.origin(width: box.width, text: width, edge: edge,
+                                        alignment: s.alignment, scroll: v.scroll)
+        if width > box.width, v.scroll, currentWidth == box.width, let lastOrigin,
+           interval > 0 && interval < 0.15 && origin < lastOrigin && edge + lastOrigin < box.width * 0.88 {
+            origin = lastOrigin + (origin - lastOrigin) * (1 - exp(-interval / 0.04))
+        }
+        currentWidth = box.width
+        lastOrigin = origin
+        let x = box.minX + origin
+        let y = box.midY - (ascent - descent) / 2 + lift
+        ctx.saveGState()
+        defer { ctx.restoreGState() }
+        ctx.clip(to: box)
+        ctx.textMatrix = .identity
+        ctx.setAlpha(opacity)
+        let ink = options.ink
+        func drawRange(_ left: CGFloat, _ right: CGFloat, _ color: NSColor, focus: Bool = false) {
+            guard right > left else { return }
+            ctx.saveGState()
+            defer { ctx.restoreGState() }
+            if focus && s.zoom > 0 {
+                let cx = x + (a + b) / 2
+                ctx.translateBy(x: cx, y: box.midY)
+                ctx.scaleBy(x: 1+s.zoom, y: 1+s.zoom)
+                ctx.translateBy(x: -cx, y: -box.midY)
+            }
+            ctx.clip(to: CGRect(x: x + left, y: box.minY, width: right-left, height: box.height))
+            ctx.setFillColor(color.cgColor)
+            ctx.textPosition = CGPoint(x: x, y: y)
+            if color == ink && s.theme == 7 {
+                ctx.setTextDrawingMode(.clip)
+                CTLineDraw(line, ctx)
+                NSGradient(starting: ink, ending: .systemBlue)?.draw(in: CGRect(x: x, y: box.minY, width: width, height: box.height), angle: 0)
+            } else { CTLineDraw(line, ctx) }
+        }
+        let pending = BarOptions.color(v.pending)
+        if s.mode == 1 || isDots { drawRange(-3, width+3, ink) }
+        else {
+            let focus = s.mode == 2
+            drawRange(focus ? b : edge, width+3, focus ? ink.withAlphaComponent(0.40) : pending)
+            if focus { drawRange(-3, a, ink.withAlphaComponent(0.60)) }
+            drawRange(focus ? a : -3, focus ? b : edge, ink, focus: focus)
+            if s.glow > 0, position < Double(offsets.count-1) {
+                let strength = s.animation == 3 ? pulse : 1.0
+                let center = CGPoint(x: x + (focus ? (a+b)/2 : edge), y: box.midY)
+                NSGradient(starting: ink.withAlphaComponent(s.glow * strength), ending: ink.withAlphaComponent(0))?
+                    .draw(fromCenter: center, radius: 0, toCenter: center, radius: 18, options: [])
+            }
+        }
+        ctx.setAlpha(1)
+        let fade = min(s.feather, box.width/5)
+        if fade > 0, width > box.width {
+            let mask = NSGradient(starting: bg, ending: bg.withAlphaComponent(0))
+            if origin < -0.5 {
+                mask?.draw(in: NSRect(x: box.minX, y: box.minY, width: fade, height: box.height), angle: 0)
+            }
+            if width + origin > box.width + 0.5 {
+                mask?.draw(in: NSRect(x: box.maxX-fade, y: box.minY, width: fade, height: box.height), angle: 180)
+            }
+        }
+    }
+}

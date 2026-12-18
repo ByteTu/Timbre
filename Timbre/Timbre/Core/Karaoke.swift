@@ -6,15 +6,47 @@ struct Karaoke {
         var text = ""
         var marks: [(time: Double, index: Int)] = []
 
+        var end = 0.0
+        var estimated = false
+
+        mutating func estimate() {
+            guard marks.isEmpty, !text.isEmpty else { return }
+            estimated = true
+            let chars = Array(text)
+            var weights = [Double]()
+            for (i, ch) in chars.enumerated() {
+                if ch.isWhitespace { weights.append(0) }
+                else if "，,、；;".contains(ch) { weights.append(0.55) }
+                else if "。！？.!?".contains(ch) { weights.append(0.8) }
+                else if ch.isPunctuation { weights.append(0) }
+                else if ch.isASCII && ch.isLetter {
+                    let begins = i == 0 || !chars[i-1].isASCII || !chars[i-1].isLetter
+                    weights.append(begins ? 0.65 : 0.24)
+                } else { weights.append(1) }
+            }
+            let total = weights.reduce(0,+)
+            guard total > 0 else { return }
+            end = min(end, start + max(4, total * 0.65 + 1))
+            var sum = 0.0
+            for (i, weight) in weights.enumerated() {
+                sum += weight
+                marks.append((start + (end - start) * sum / total, i + 1))
+            }
+        }
+
         // Grapheme position, including a fractional part for the moving edge.
         func position(_ time: Double, end: Double) -> Double {
             var left = (time: start, index: 0)
-            for right in marks + [(time: end, index: text.count)] {
+            for right in marks {
                 if time < right.time && right.time > left.time {
                     let ratio = max(0, (time - left.time) / (right.time - left.time))
                     return Double(left.index) + Double(right.index - left.index) * ratio
                 }
                 left = right
+            }
+            if end > left.time && time < end {
+                let ratio = max(0, (time - left.time) / (end - left.time))
+                return Double(left.index) + Double(text.count - left.index) * ratio
             }
             return Double(text.count)
         }
@@ -23,7 +55,7 @@ struct Karaoke {
     var lines: [Line] = []
     var offset = 0.0
 
-    init(_ source: String) {
+    init(_ source: String, smart: Bool = false, duration: Double = 0) {
         if let tag = source.lowercased().firstMatch(of: #/\[offset:\s*([+-]?[0-9]+)\]/#),
            let ms = Int(tag.1) { offset = Double(ms) / 1000 }
         var anchors: [String: Double] = [:]
@@ -46,6 +78,11 @@ struct Karaoke {
             line.text += String(row.text[cursor...])
             lines.append(line)
         }
+        for i in lines.indices {
+            let start = lines[i].start
+            lines[i].end = i + 1 < lines.count ? lines[i+1].start : (duration > start ? duration : start + 5)
+            if smart { lines[i].estimate() }
+        }
     }
 
     func frame(at clock: Double, duration: Double) -> (Line, Double)? {
@@ -56,10 +93,28 @@ struct Karaoke {
             if lines[mid].start <= t { low = mid + 1 } else { high = mid }
         }
         guard low > 0 else { return nil }
-        let line = lines[low - 1]
+        var line = lines[low - 1]
         guard !line.text.isEmpty else { return nil }
-        let end = low < lines.count ? lines[low].start :
-            (duration > line.start ? duration : line.start + 5)
-        return (line, line.position(t, end: end))
+        if low == lines.count && !line.estimated && duration > line.start { line.end = duration }
+        if line.estimated && t >= line.end { return nil }
+        if let last = line.marks.last, last.index == line.text.count && last.time > line.start {
+            line.end = min(line.end, last.time)
+            if t >= line.end { return nil }
+        }
+        return (line, line.position(t, end: line.end))
+    }
+}
+
+enum StripLayout {
+    static func origin(width: Double, text: Double, edge: Double, alignment: Int, scroll: Bool) -> Double {
+        let spare = width - text
+        if spare >= 0 { return spare * Double(alignment) / 2 }
+        guard scroll else { return 0 }
+        // Smooth the transition from stationary to following the sung syllable.
+        let distance = edge - width * 0.55
+        let ease = min(24, width * 0.05)
+        guard distance > 0, ease > 0 else { return 0 }
+        let shift = distance < ease ? distance * distance / (2 * ease) : distance - ease / 2
+        return max(spare, -shift)
     }
 }

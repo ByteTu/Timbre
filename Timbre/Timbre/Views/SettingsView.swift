@@ -44,17 +44,27 @@ struct SettingsView: View {
         }
     }
 
+    @AppStorage("settings.touchTab") private var touchTab = false
+
     private var formBody: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                appearanceSectionCard
-                TouchLyricsSettings()
-                librarySectionCard
-                artistSplittingSectionCard
-                aboutSectionCard
+                Picker("设置分类", selection: $touchTab) {
+                    Text("通用").tag(false)
+                    Text("Touch Bar 歌词").tag(true)
+                }.pickerStyle(.segmented).labelsHidden().frame(maxWidth: 360)
+                if touchTab {
+                    TouchLyricsSettings()
+                } else {
+                    appearanceSectionCard
+                    librarySectionCard
+                    artistSplittingSectionCard
+                    aboutSectionCard
+                }
                 Spacer(minLength: 0)
             }
-            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .frame(maxWidth: 760, alignment: .topLeading)
+            .frame(maxWidth: .infinity, alignment: .top)
             .padding(.horizontal, 20)
             .padding(.top, 16)
             .padding(.bottom, 24)
