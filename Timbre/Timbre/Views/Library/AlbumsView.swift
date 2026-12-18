@@ -162,6 +162,11 @@ struct AlbumsView: View {
     @AppStorage("albumSortDirection") private var sortDirection: AlbumSortDirection = .ascending
     @State private var availableWidth: CGFloat = 0
 
+    @State private var cachedSortedAlbums: [LibraryStore.Album] = []
+    @State private var cachedFilteredAlbums: [LibraryStore.Album] = []
+    @State private var cachedSelectableIDs: [String] = []
+    @State private var cachedSelectableIDSet: Set<String> = []
+
     @State private var isSelecting = false
     @State private var selectedAlbumIDs: Set<String> = []
     @State private var batchEditTarget: BatchEditTarget?
@@ -230,7 +235,7 @@ struct AlbumsView: View {
         return tracks.map(\.dateAdded).max() ?? .distantPast
     }
 
-    private var sortedAlbums: [LibraryStore.Album] {
+    private func computeSortedAlbums() -> [LibraryStore.Album] {
         let isDescending = sortDirection == .descending
 
         switch sort {
@@ -284,20 +289,33 @@ struct AlbumsView: View {
         }
     }
 
-    private var filteredAlbums: [LibraryStore.Album] {
-        let base = sortedAlbums
-        guard isSearchingLocal else { return base }
+    private func rebuildSortedCache() {
+        cachedSortedAlbums = computeSortedAlbums()
+        rebuildFilteredCache()
+    }
+
+    private func rebuildFilteredCache() {
+        let base = cachedSortedAlbums
         let q = trimmedQuery
-        return base.filter { album in
-            album.title.localizedCaseInsensitiveContains(q) ||
-            L10n.displayAlbum(album.title).localizedCaseInsensitiveContains(q) ||
-            album.artist.localizedCaseInsensitiveContains(q) ||
-            L10n.displayArtist(album.artist).localizedCaseInsensitiveContains(q) ||
-            (album.year.map { String($0).contains(q) } ?? false)
+        let next: [LibraryStore.Album]
+        if q.isEmpty {
+            next = base
+        } else {
+            next = base.filter { album in
+                album.title.localizedCaseInsensitiveContains(q) ||
+                L10n.displayAlbum(album.title).localizedCaseInsensitiveContains(q) ||
+                album.artist.localizedCaseInsensitiveContains(q) ||
+                L10n.displayArtist(album.artist).localizedCaseInsensitiveContains(q) ||
+                (album.year.map { String($0).contains(q) } ?? false)
+            }
         }
+        cachedFilteredAlbums = next
+        cachedSelectableIDs = next.map(\.id)
+        cachedSelectableIDSet = Set(cachedSelectableIDs)
     }
 
     private func orderedTrackIDs(for albumIDs: Set<String>, in albums: [LibraryStore.Album]) -> [String] {
+        guard !albumIDs.isEmpty else { return [] }
         var seen = Set<String>()
         var result: [String] = []
         for album in albums where albumIDs.contains(album.id) {
@@ -393,9 +411,7 @@ struct AlbumsView: View {
                 }
             )
             .padding(.leading, 4)
-            .frame(minWidth: 64, idealWidth: searchFieldWidth, maxWidth: searchFieldWidth)
             .frame(width: searchFieldWidth, height: 24)
-            .fixedSize(horizontal: false, vertical: true)
         } else {
             toolbarButton(
                 systemImage: "magnifyingglass",
@@ -407,12 +423,39 @@ struct AlbumsView: View {
     }
 
     private func syncAvailableWidth(_ newWidth: CGFloat) {
+        guard newWidth.isFinite, newWidth > 0 else { return }
+        if availableWidth == 0 {
+            availableWidth = newWidth
+            return
+        }
+        guard abs(newWidth - availableWidth) >= 1.5 else { return }
+
+        let oldUsesFixed = StableCardGridLayout.usesFixedCardSize(
+            availableWidth: availableWidth,
+            compactMinimumWidth: StableCardGridLayout.albums.compactMinimumWidth
+        )
+        let newUsesFixed = StableCardGridLayout.usesFixedCardSize(
+            availableWidth: newWidth,
+            compactMinimumWidth: StableCardGridLayout.albums.compactMinimumWidth
+        )
+        let oldCols = StableCardGridLayout.albums.columns(
+            forAvailableWidth: availableWidth,
+            usesFixedSize: oldUsesFixed
+        ).count
+        let newCols = StableCardGridLayout.albums.columns(
+            forAvailableWidth: newWidth,
+            usesFixedSize: newUsesFixed
+        ).count
+
+        let shouldAnimate = oldCols != newCols
+            && StableCardGridLayout.albums.shouldAnimateColumnReflow(
+                previousAvailableWidth: availableWidth,
+                newAvailableWidth: newWidth,
+                usesFixedSize: newUsesFixed
+            )
+
         var transaction = Transaction()
-        transaction.animation = StableCardGridLayout.albums.shouldAnimateColumnReflow(
-            previousAvailableWidth: availableWidth,
-            newAvailableWidth: newWidth,
-            usesFixedSize: usesFixedCardSize
-        ) ? TimbreMotion.gridReflow(reduceMotion: reduceMotion) : nil
+        transaction.animation = shouldAnimate ? TimbreMotion.gridReflow(reduceMotion: reduceMotion) : nil
         withTransaction(transaction) {
             availableWidth = newWidth
         }
@@ -500,6 +543,7 @@ struct AlbumsView: View {
     }
 
     private func handleViewAppear() {
+        rebuildSortedCache()
         if isSearchPresented || isSearchingLocal {
             isSearchExpanded = true
         }
@@ -575,11 +619,13 @@ struct AlbumsView: View {
             get: { searchQuery },
             set: { searchQuery = $0 }
         )
-        let albumsToShow = filteredAlbums
-        let selectableAlbumIDs = albumsToShow.map(\.id)
-        let validSelectedAlbumIDs = selectedAlbumIDs.intersection(Set(selectableAlbumIDs))
-        let allSelected = !selectableAlbumIDs.isEmpty && selectableAlbumIDs.allSatisfy { validSelectedAlbumIDs.contains($0) }
-        let selectedOrderedTrackIDs = orderedTrackIDs(for: validSelectedAlbumIDs, in: albumsToShow)
+        let albumsToShow = cachedFilteredAlbums
+        let selectableAlbumIDs = cachedSelectableIDs
+        let validSelectedAlbumIDs = isSelecting ? selectedAlbumIDs.intersection(cachedSelectableIDSet) : []
+        let allSelected = !selectableAlbumIDs.isEmpty && validSelectedAlbumIDs.count == selectableAlbumIDs.count
+        let selectedOrderedTrackIDs = isSelecting
+            ? orderedTrackIDs(for: validSelectedAlbumIDs, in: albumsToShow)
+            : []
 
         ScrollView {
             VStack(spacing: 0) {
@@ -624,7 +670,7 @@ struct AlbumsView: View {
                         if allSelected {
                             selectedAlbumIDs.removeAll()
                         } else {
-                            selectedAlbumIDs = Set(selectableAlbumIDs)
+                            selectedAlbumIDs = cachedSelectableIDSet
                         }
                     },
                     onAddToFavourites: {
@@ -743,7 +789,7 @@ struct AlbumsView: View {
                             if allSelected {
                                 selectedAlbumIDs.removeAll()
                             } else {
-                                selectedAlbumIDs = Set(selectableAlbumIDs)
+                                selectedAlbumIDs = cachedSelectableIDSet
                             }
                         }
 
@@ -787,6 +833,16 @@ struct AlbumsView: View {
         )
         .onAppear {
             lastHandledCurrentPageSearchTrigger = navigation.currentPageSearchFocusTrigger
+            rebuildSortedCache()
+        }
+        .onChange(of: sort) { _, _ in
+            rebuildSortedCache()
+        }
+        .onChange(of: sortDirection) { _, _ in
+            rebuildSortedCache()
+        }
+        .onChange(of: searchQuery) { _, _ in
+            rebuildFilteredCache()
         }
         .onChange(of: navigation.currentPageSearchFocusTrigger) { _, trigger in
             guard trigger != lastHandledCurrentPageSearchTrigger else { return }
@@ -807,6 +863,7 @@ struct AlbumsView: View {
             if validIDs.isEmpty && isSelecting {
                 exitSelectionMode()
             }
+            rebuildSortedCache()
         }
         .navigationDestination(for: LibraryStore.Album.self) { AlbumDetailView(album: $0) }
     }
@@ -868,12 +925,38 @@ struct AlbumGrid: View {
         .frame(maxWidth: .infinity, alignment: centered ? .center : .leading)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { newWidth in
             guard availableWidth == nil else { return }
+            guard newWidth.isFinite, newWidth > 0 else { return }
+            if measuredWidth == 0 {
+                measuredWidth = newWidth
+                return
+            }
+            guard abs(newWidth - measuredWidth) >= 1.5 else { return }
+
+            let oldUsesFixed = StableCardGridLayout.usesFixedCardSize(
+                availableWidth: measuredWidth,
+                compactMinimumWidth: StableCardGridLayout.albums.compactMinimumWidth
+            )
+            let newUsesFixed = StableCardGridLayout.usesFixedCardSize(
+                availableWidth: newWidth,
+                compactMinimumWidth: StableCardGridLayout.albums.compactMinimumWidth
+            )
+            let oldCols = StableCardGridLayout.albums.columns(
+                forAvailableWidth: measuredWidth,
+                usesFixedSize: oldUsesFixed
+            ).count
+            let newCols = StableCardGridLayout.albums.columns(
+                forAvailableWidth: newWidth,
+                usesFixedSize: newUsesFixed
+            ).count
+            let shouldAnimate = oldCols != newCols
+                && StableCardGridLayout.albums.shouldAnimateColumnReflow(
+                    previousAvailableWidth: measuredWidth,
+                    newAvailableWidth: newWidth,
+                    usesFixedSize: newUsesFixed
+                )
+
             var transaction = Transaction()
-            transaction.animation = StableCardGridLayout.albums.shouldAnimateColumnReflow(
-                previousAvailableWidth: measuredWidth,
-                newAvailableWidth: newWidth,
-                usesFixedSize: usesFixedCardSize
-            ) ? TimbreMotion.gridReflow(reduceMotion: reduceMotion) : nil
+            transaction.animation = shouldAnimate ? TimbreMotion.gridReflow(reduceMotion: reduceMotion) : nil
             withTransaction(transaction) {
                 measuredWidth = newWidth
             }
@@ -943,17 +1026,12 @@ private struct AlbumGridCard: View {
         ArtworkView(artworkKey: album.artworkKey, cornerRadius: cornerRadius)
             .clipShape(shape)
             .overlay {
-                if isSelecting && isSelected {
-                    shape
-                        .strokeBorder(themeManager.accentColor, lineWidth: 2.5)
-                }
+                shape
+                    .strokeBorder(
+                        isSelecting && isSelected ? themeManager.accentColor : Color.primary.opacity(0.08),
+                        lineWidth: isSelecting && isSelected ? 2.5 : 0.5
+                    )
             }
-            .shadow(
-                color: AlbumCardShadow.color,
-                radius: AlbumCardShadow.radius,
-                x: AlbumCardShadow.x,
-                y: AlbumCardShadow.y
-            )
             .contentShape(shape)
     }
 
@@ -1052,7 +1130,6 @@ private struct AlbumGridCard: View {
             }
         }
         .frame(maxWidth: artworkSize, alignment: .leading)
-        .geometryGroup()
         .onHover { isHovered = $0 }
         .contextMenu {
             if !isSelecting {
@@ -2057,12 +2134,38 @@ struct ArtistsView: View {
     }
 
     private func syncAvailableWidth(_ newWidth: CGFloat) {
+        guard newWidth.isFinite, newWidth > 0 else { return }
+        if availableWidth == 0 {
+            availableWidth = newWidth
+            return
+        }
+        guard abs(newWidth - availableWidth) >= 1.5 else { return }
+
+        let oldUsesFixed = StableCardGridLayout.usesFixedCardSize(
+            availableWidth: availableWidth,
+            compactMinimumWidth: StableCardGridLayout.artists.compactMinimumWidth
+        )
+        let newUsesFixed = StableCardGridLayout.usesFixedCardSize(
+            availableWidth: newWidth,
+            compactMinimumWidth: StableCardGridLayout.artists.compactMinimumWidth
+        )
+        let oldCols = StableCardGridLayout.artists.columns(
+            forAvailableWidth: availableWidth,
+            usesFixedSize: oldUsesFixed
+        ).count
+        let newCols = StableCardGridLayout.artists.columns(
+            forAvailableWidth: newWidth,
+            usesFixedSize: newUsesFixed
+        ).count
+        let shouldAnimate = oldCols != newCols
+            && StableCardGridLayout.artists.shouldAnimateColumnReflow(
+                previousAvailableWidth: availableWidth,
+                newAvailableWidth: newWidth,
+                usesFixedSize: newUsesFixed
+            )
+
         var transaction = Transaction()
-        transaction.animation = StableCardGridLayout.artists.shouldAnimateColumnReflow(
-            previousAvailableWidth: availableWidth,
-            newAvailableWidth: newWidth,
-            usesFixedSize: usesFixedCardSize
-        ) ? TimbreMotion.gridReflow(reduceMotion: reduceMotion) : nil
+        transaction.animation = shouldAnimate ? TimbreMotion.gridReflow(reduceMotion: reduceMotion) : nil
         withTransaction(transaction) {
             availableWidth = newWidth
         }
@@ -2431,7 +2534,6 @@ private struct ArtistGridCard: View {
         }
         .buttonStyle(.plain)
         .frame(maxWidth: cardWidth, alignment: .leading)
-        .geometryGroup()
         .onHover { hovering in
             withAnimation(TimbreMotion.hoverState(reduceMotion: false)) {
                 isHovered = hovering
