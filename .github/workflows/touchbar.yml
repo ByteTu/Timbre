@@ -23,7 +23,8 @@ jobs:
           MAC_ARCHS: "arm64 x86_64"
         run: |
           bash scripts/build-release.sh "1.0.$GITHUB_RUN_NUMBER"
-          lipo -verify_arch arm64 x86_64 build/ReleaseMac/Build/Products/Release/Timbre.app/Contents/MacOS/Timbre
+          lipo -archs build/ReleaseMac/Build/Products/Release/Timbre.app/Contents/MacOS/Timbre
+          lipo build/ReleaseMac/Build/Products/Release/Timbre.app/Contents/MacOS/Timbre -verify_arch arm64 x86_64
           cd dist
           shasum -a 256 *.dmg > SHA256SUMS
       - uses: actions/upload-artifact@v4
