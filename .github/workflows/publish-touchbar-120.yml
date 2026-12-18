@@ -1,0 +1,29 @@
+name: Publish Timbre Touch Bar 1.2.0
+on:
+  push:
+    branches: [release/touchbar-1.2.0]
+    paths: [.github/workflows/publish-touchbar-120.yml]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'ByteTu/Timbre'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ByteTu/Timbre
+      TARGET: 9b023b938ed9ab26c987c766c06af7086cc30337
+    steps:
+      - name: Verify original Actions archive and DMG
+        run: |
+          set -euo pipefail
+          gh api repos/ByteTu/Timbre/actions/artifacts/17233550756/zip > original.zip
+          echo '1936988e8d7d8bee7dc8c45ba8555eb11bc5a4aeb9a0b5657b3ede0c8ba5dc26  original.zip' | sha256sum -c -
+          unzip -j original.zip 'Timbre/dist/Timbre-1.2.0.dmg' 'Timbre/dist/SHA256SUMS' 'screens/*.png'
+          for image in settings-Dark controls-Light; do
+            gh api -X PUT "repos/ByteTu/Timbre/contents/docs/images/$image.png" -f branch=release/touchbar-1.2.0 -f message="Archive $image from v1.2.0" -F content=@<(base64 -w0 "$image.png") --silent
+          done
+          sha256sum -c SHA256SUMS
+          sha256sum Timbre-1.2.0.dmg
