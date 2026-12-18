@@ -1,0 +1,45 @@
+name: Publish Timbre Touch Bar 1.1.1
+on:
+  push:
+    branches: [release/touchbar-1.1.1]
+    paths: [.github/workflows/publish-touchbar-111.yml]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'ByteTu/Timbre'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ByteTu/Timbre
+      TARGET: 9ac9a4d226bf49199374cbdbbb0d3a008b48d1af
+    steps:
+      - name: Verify original Actions archive and DMG
+        run: |
+          set -euo pipefail
+          gh api repos/ByteTu/Timbre/actions/artifacts/17224524326/zip > original.zip
+          echo '2e417d5b8634e097c915ff3f34a40187f2488ac13a360832ce096e6fbd15950a  original.zip' | sha256sum -c -
+          unzip -j original.zip 'Timbre/dist/Timbre-1.1.1.dmg' 'Timbre/dist/SHA256SUMS' 'screens/*.png'
+          for image in settings-Dark controls-Light; do
+            gh api -X PUT "repos/ByteTu/Timbre/contents/docs/images/$image.png" -f branch=release/touchbar-1.1.1 -f message="Archive $image from v1.1.1" -F content=@<(base64 -w0 "$image.png") --silent
+          done
+          sha256sum -c SHA256SUMS
+          sha256sum Timbre-1.1.1.dmg
+      - name: Publish verified assets
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/ByteTu/Timbre/git/matching-refs/tags/v1.1.1 --jq '[.[] | select(.ref == "refs/tags/v1.1.1")] | length')" = 0
+          cat > notes.md <<'EOF'
+          适用于 macOS 15.6 及以上版本，支持 Intel 和 Apple 芯片。下载 **Timbre-1.1.1.dmg** 安装。
+
+          调整歌词容器的对齐规则，修复短句左对齐偏差、长音歌词过早消失及长句末尾滚动不完整的问题。新增「空位显示下一句」和显示区域宽度诊断。更新 Dock 与启动台图标，补齐十个 macOS 图标尺寸。
+
+          将同名 .lrc 文件放在歌曲旁，在设置中打开「Touch Bar · 本地歌词」。支持逐字染色、颜色与字体设置、时间偏移和长句滚动。普通 LRC 可智能估算或均匀染色，增强型 LRC 按片段时间戳高亮。
+
+          跨应用显示使用非公开接口，尚未在 Touch Bar 真机上验证。应用采用临时签名，未经 Apple 公证。
+
+          [使用说明](https://github.com/ByteTu/Timbre#readme) · [构建与测试](https://github.com/ByteTu/Timbre/actions/runs/50291535580)
+          EOF
+          gh release create v1.1.1 Timbre-1.1.1.dmg SHA256SUMS settings-Dark.png controls-Light.png --target "$TARGET" --title 'Timbre 1.1.1 · Touch Bar 歌词版' --notes-file notes.md
