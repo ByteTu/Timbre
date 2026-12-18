@@ -18,6 +18,7 @@ jobs:
           swiftc -enable-bare-slash-regex Timbre/Timbre/Core/{LRCParser,Karaoke}.swift Tests/main.swift -o "$RUNNER_TEMP/check"
           "$RUNNER_TEMP/check"
       - name: Build universal DMG
+        id: build
         working-directory: Timbre
         env:
           MAC_ARCHS: "arm64 x86_64"
@@ -33,13 +34,12 @@ jobs:
           hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/checkvol" dist/Timbre-1.1.1.dmg
           cmp "$app/Contents/Resources/AppIcon.icns" "$RUNNER_TEMP/checkvol/Timbre.app/Contents/Resources/AppIcon.icns"
           codesign --verify --deep --strict "$RUNNER_TEMP/checkvol/Timbre.app"
+          ditto "$RUNNER_TEMP/checkvol/Timbre.app" ../Timbre.app
           hdiutil detach "$RUNNER_TEMP/checkvol"
           cd dist
           shasum -a 256 *.dmg > SHA256SUMS
       - name: Capture only Timbre windows
         run: |
-          ditto Timbre/build/ReleaseMac/Build/Products/Release/Timbre.app Timbre.app
-          codesign --force --deep --sign - Timbre.app
           mkdir screens
           cat > window.swift <<'SWIFT'
           import Cocoa
@@ -83,8 +83,18 @@ jobs:
               file="screens/$tab-$theme.png"
               ./Timbre.app/Contents/MacOS/Timbre -AppleLanguages '(zh-Hans)' -AppleInterfaceStyle "$theme" -settings.touchTab YES -appNavigation.sidebarSelection "$tab" -NSQuitAlwaysKeepsWindows NO > app.log 2>&1 &
               pid=$!
-              sleep 5
-              id=$(./window "$pid") || { tail -30 app.log; exit 1; }
+              id=""
+              for attempt in {1..20}; do
+                sleep 2
+                kill -0 "$pid" || break
+                if id=$(./window "$pid"); then break; fi
+              done
+              if [ -z "$id" ]; then
+                tail -30 app.log
+                ls "$HOME/Library/Logs/DiagnosticReports" || true
+                exit 1
+              fi
+              sleep 3
               screencapture -x -o -l "$id" "$file"
               ./readText "$file"
               if [ "$tab" = settings ]; then
@@ -98,6 +108,7 @@ jobs:
             done
           done
       - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         with:
           name: Timbre-TouchBar-universal
           if-no-files-found: error
