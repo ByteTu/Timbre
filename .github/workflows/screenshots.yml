@@ -34,6 +34,19 @@ jobs:
           exit(1)
           SWIFT
           swiftc window.swift -o window
+          cat > scroll.swift <<'SWIFT'
+          import Cocoa
+          let id = CGWindowID(CommandLine.arguments[1])!
+          let windows = CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as! [[String:Any]]
+          let box = windows[0]["kCGWindowBounds"] as! [String:Double]
+          let point = CGPoint(x: box["X"]! + box["Width"]! * 0.7, y: box["Y"]! + box["Height"]! * 0.45)
+          CGWarpMouseCursorPosition(point)
+          usleep(300000)
+          let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -240, wheel2: 0, wheel3: 0)!
+          event.location = point
+          event.post(tap: .cghidEventTap)
+          SWIFT
+          swiftc scroll.swift -o scroll
           cat > read.swift <<'SWIFT'
           import Vision
           let request = VNRecognizeTextRequest()
@@ -43,7 +56,8 @@ jobs:
           SWIFT
           swiftc read.swift -o readText
           for tab in songs settings; do
-            for theme in Aqua DarkAqua; do
+            for theme in Light Dark; do
+              defaults write -g AppleInterfaceStyle -string "$theme"
               file="screens/$tab-$theme.png"
               ./Timbre.app/Contents/MacOS/Timbre -AppleLanguages '(zh-Hans)' -AppleInterfaceStyle "$theme" -appNavigation.sidebarSelection "$tab" -NSQuitAlwaysKeepsWindows NO > app.log 2>&1 &
               pid=$!
@@ -51,6 +65,12 @@ jobs:
               id=$(./window "$pid") || { tail -30 app.log; exit 1; }
               screencapture -x -o -l "$id" "$file"
               ./readText "$file"
+              if [ "$tab" = settings ]; then
+                ./scroll "$id"
+                sleep 2
+                screencapture -x -o -l "$id" "screens/controls-$theme.png"
+                ./readText "screens/controls-$theme.png"
+              fi
               kill "$pid"
               wait "$pid" || true
             done
