@@ -54,16 +54,29 @@ final class LyricStrip: NSView {
     private var interval = 0.0
     private var currentWidth = 0.0
     private var isDots = false
+    private var following = ""
+    private var nextLine: CTLine?
+    private var cachedNext = ""
+    private var hardware = false
+    var viewport: NSRect {
+        var area = visibleRect
+        if let root = window?.contentView {
+            area = area.intersection(convert(root.bounds, from: root))
+        }
+        return area.isEmpty ? .zero : area
+    }
 
     override var intrinsicContentSize: NSSize {
-        NSSize(width: NSView.noIntrinsicMetric, height: 30)
+        NSSize(width: hardware ? 1085 : NSView.noIntrinsicMetric, height: 30)
     }
     func configureHardware() {
-        setContentHuggingPriority(.init(rawValue: 1), for: .horizontal)
-        setContentCompressionResistancePriority(.init(rawValue: 1), for: .horizontal)
-        // A weak expansion preference lets the system choose the actual available width.
-        let expand = widthAnchor.constraint(equalToConstant: 1085)
-        expand.priority = .init(rawValue: 2)
+        hardware = true
+        invalidateIntrinsicContentSize()
+        setContentHuggingPriority(.defaultLow, for: .horizontal)
+        setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        // Prefer filling the strip, but let AppKit reserve space for system items.
+        let expand = widthAnchor.constraint(greaterThanOrEqualToConstant: 1085)
+        expand.priority = .init(rawValue: 749)
         expand.isActive = true
         allowedTouchTypes = [.direct]
         let one = NSClickGestureRecognizer(target: self, action: #selector(clickOnce))
@@ -111,6 +124,7 @@ final class LyricStrip: NSView {
         lastStart = start
         lastTime = time
         phrase = frame?.0.text ?? (dots ? "•  •  •" : "")
+        following = BarOptions.shared.showNext ? (frame?.0.following ?? "") : ""
         isDots = frame == nil && dots
         position = frame?.1 ?? (time * 2).truncatingRemainder(dividingBy: 7)
         opacity = 1
@@ -135,14 +149,10 @@ final class LyricStrip: NSView {
         bg.setFill()
         bounds.fill()
         guard !phrase.isEmpty, let ctx = NSGraphicsContext.current?.cgContext else { return }
-        var viewport = visibleRect
-        if let root = window?.contentView {
-            viewport = viewport.intersection(convert(root.bounds, from: root))
-        }
         let box = viewport.insetBy(dx: s.margin, dy: 0)
         guard box.width > 0 else { return }
         let key = "\(v.font):\(s.weight):\(v.size):\(s.spacing)"
-        if cachedFont != key || cachedText != phrase {
+        if cachedFont != key || cachedText != phrase || cachedNext != following {
             let font = NSFontManager.shared.font(withFamily: v.font, traits: s.weight == 2 ? .boldFontMask : [],
                                                 weight: [5,6,9][s.weight], size: v.size)
                 ?? NSFont.systemFont(ofSize: v.size, weight: [NSFont.Weight.regular, .medium, .bold][s.weight])
@@ -152,6 +162,9 @@ final class LyricStrip: NSView {
             ]
             let built = CTLineCreateWithAttributedString(NSAttributedString(string: phrase, attributes: attributes))
             line = built
+            cachedNext = following
+            nextLine = following.isEmpty ? nil : CTLineCreateWithAttributedString(
+                NSAttributedString(string: following, attributes: attributes))
             offsets = phrase.indices.map { CTLineGetOffsetForStringIndex(built, $0.utf16Offset(in: phrase), nil) }
             offsets.append(CTLineGetOffsetForStringIndex(built, phrase.utf16.count, nil))
             cachedFont = key
@@ -166,7 +179,7 @@ final class LyricStrip: NSView {
         let edge = a + (b - a) * max(0, min(1, position - Double(index)))
         var origin = StripLayout.origin(width: box.width, text: width, edge: edge,
                                         alignment: s.alignment, scroll: v.scroll)
-        if width > box.width, v.scroll, currentWidth == box.width, let lastOrigin,
+        if width > box.width, v.scroll, origin > box.width - width, currentWidth == box.width, let lastOrigin,
            interval > 0 && interval < 0.15 && origin < lastOrigin && edge + lastOrigin < box.width * 0.88 {
             origin = lastOrigin + (origin - lastOrigin) * (1 - exp(-interval / 0.04))
         }
@@ -211,6 +224,14 @@ final class LyricStrip: NSView {
                 let center = CGPoint(x: x + (focus ? (a+b)/2 : edge), y: box.midY)
                 NSGradient(starting: ink.withAlphaComponent(s.glow * strength), ending: ink.withAlphaComponent(0))?
                     .draw(fromCenter: center, radius: 0, toCenter: center, radius: 18, options: [])
+            }
+        }
+        if let nextLine, width < box.width {
+            let nextWidth = CTLineGetTypographicBounds(nextLine, nil, nil, nil)
+            if let nextX = StripLayout.nextX(width: box.width, currentEnd: origin + width, next: nextWidth) {
+                ctx.setFillColor(pending.withAlphaComponent(0.85).cgColor)
+                ctx.textPosition = CGPoint(x: box.minX + nextX, y: y)
+                CTLineDraw(nextLine, ctx)
             }
         }
         ctx.setAlpha(1)

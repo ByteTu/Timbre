@@ -24,7 +24,18 @@ for width in [480.0, 685, 1004, 1085, 1370] {
     precondition(previous == width - 1800)
 }
 let smart = Karaoke("[00:00]Hi 星，夜！\n[00:25]再见", smart: true, duration: 29)
-precondition(smart.frame(at: 15, duration: 29) == nil)
+precondition(smart.frame(at: 15, duration: 29)?.0.text == "Hi 星，夜！")
 precondition(smart.frame(at: 26, duration: 29)?.1 == 0.5)
 precondition(enhanced.frame(at: 6, duration: 18) == nil)
 print("Layout and interlude checks passed")
+
+precondition(StripLayout.nextX(width: 640, currentEnd: 280, next: 200) == 440)
+precondition(StripLayout.nextX(width: 500, currentEnd: 280, next: 200) == nil)
+for width in [340.0, 685, 1004, 1085] {
+    precondition(StripLayout.origin(width: width, text: 240, edge: 75, alignment: 0, scroll: true) == 0)
+    precondition(StripLayout.origin(width: width, text: 240, edge: 75, alignment: 2, scroll: true) == width - 240)
+}
+let breaks = Karaoke("[00:01]星\n[00:10]\n[00:30]月", smart: true, duration: 36)
+precondition(breaks.frame(at: 9, duration: 36)?.0.following == "")
+precondition(breaks.frame(at: 12, duration: 36) == nil)
+precondition(breaks.frame(at: 36, duration: 36) == nil)

@@ -22,6 +22,9 @@ final class BarOptions {
     }
     static let names = ["苹果绿","极光绿","云音乐红","极简白","冰川蓝","梦幻紫","香槟金","青蓝渐变","封面取色","自定义"]
     static let palette = [0x30D158,0x1ED760,0xFF3B5C,0xFFFFFF,0x64D2FF,0xBF5AF2,0xFFD60A,0x42FFD1,0x30D158]
+    var showNext = UserDefaults.standard.bool(forKey: "touchLyrics.next") {
+        didSet { UserDefaults.standard.set(showNext, forKey: "touchLyrics.next") }
+    }
     var cover: NSColor?
     var ink: NSColor {
         if style.theme == 8, let cover { return cover }
@@ -122,6 +125,7 @@ struct TouchLyricsSettings: View {
                 Spacer()
                 Button("恢复默认设置") {
                     let offsets = options.style.offsets
+                    options.showNext = false
                     options.values = .init()
                     options.style = .init()
                     options.style.offsets = offsets
@@ -149,6 +153,7 @@ struct TouchLyricsSettings: View {
                 Slider(value: $options.style.spacing, in: 0...4, step: 0.5) {
                     Text("字距 \(options.style.spacing, specifier: "%.1f")")
                 }
+                Toggle("空位显示下一句（右侧空间足够时）", isOn: $options.showNext)
                 Picker("短句对齐", selection: $options.style.alignment) {
                     Text("左对齐").tag(0)
                     Text("居中").tag(1)
@@ -196,12 +201,13 @@ struct TouchLyricsSettings: View {
                 DisclosureGroup("全局显示与高级设置", isExpanded: $advanced) {
                     VStack {
                         Toggle("切换应用后继续显示（实验性）", isOn: $options.values.global)
-                        Toggle("占满 Touch Bar，隐藏控制栏", isOn: $options.values.full)
+                        Toggle("请求全宽显示（系统可能保留控制栏）", isOn: $options.values.full)
+                        Text(driver.geometry).font(.caption).foregroundStyle(.secondary)
                         Toggle("暂停时保留歌词", isOn: $options.values.keepPaused)
                         Toggle("暂停 30 秒后恢复系统栏", isOn: $options.style.pauseTimeout)
                         Toggle("没有歌词时恢复系统栏", isOn: $options.values.restore)
                         Toggle("前奏与间奏显示动态圆点", isOn: $options.style.dots)
-                        Slider(value: $options.style.margin, in: 0...40) { Text("安全边距") }
+                        Slider(value: $options.style.margin, in: 0...40) { Text("安全边距 \(Int(options.style.margin)) pt") }
                         Picker("刷新率", selection: $options.style.fps) {
                             Text("自动").tag(0)
                             Text("30 FPS").tag(30)

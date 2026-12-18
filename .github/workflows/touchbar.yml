@@ -1,7 +1,7 @@
 name: Touch Bar DMG
 on:
   push:
-    branches: [feature/touchbar-1.1]
+    branches: [fix/touchbar-1.1.1]
   workflow_dispatch:
 permissions:
   contents: read
@@ -22,9 +22,14 @@ jobs:
         env:
           MAC_ARCHS: "arm64 x86_64"
         run: |
-          bash scripts/build-release.sh "1.1.0" || { grep -E "error:" dist/build-macos.log || true; exit 1; }
+          bash scripts/build-release.sh "1.1.1" || { grep -E "error:" dist/build-macos.log || true; exit 1; }
           lipo -archs build/ReleaseMac/Build/Products/Release/Timbre.app/Contents/MacOS/Timbre
           lipo build/ReleaseMac/Build/Products/Release/Timbre.app/Contents/MacOS/Timbre -verify_arch arm64 x86_64
+          app=build/ReleaseMac/Build/Products/Release/Timbre.app
+          test -s "$app/Contents/Resources/AppIcon.icns"
+          iconutil -c iconset "$app/Contents/Resources/AppIcon.icns" -o "$RUNNER_TEMP/Verified.iconset"
+          ls "$RUNNER_TEMP/Verified.iconset"
+          test -s "$RUNNER_TEMP/Verified.iconset/icon_512x512@2x.png"
           cd dist
           shasum -a 256 *.dmg > SHA256SUMS
       - name: Capture only Timbre windows

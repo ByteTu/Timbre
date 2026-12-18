@@ -8,6 +8,7 @@ struct Karaoke {
 
         var end = 0.0
         var estimated = false
+        var following = ""
 
         mutating func estimate() {
             guard marks.isEmpty, !text.isEmpty else { return }
@@ -26,11 +27,11 @@ struct Karaoke {
             }
             let total = weights.reduce(0,+)
             guard total > 0 else { return }
-            end = min(end, start + max(4, total * 0.65 + 1))
+            let finish = min(end, start + max(4, total * 0.65 + 1))
             var sum = 0.0
             for (i, weight) in weights.enumerated() {
                 sum += weight
-                marks.append((start + (end - start) * sum / total, i + 1))
+                marks.append((start + (finish - start) * sum / total, i + 1))
             }
         }
 
@@ -81,6 +82,7 @@ struct Karaoke {
         for i in lines.indices {
             let start = lines[i].start
             lines[i].end = i + 1 < lines.count ? lines[i+1].start : (duration > start ? duration : start + 5)
+            if i + 1 < lines.count { lines[i].following = lines[i+1].text }
             if smart { lines[i].estimate() }
         }
     }
@@ -96,8 +98,8 @@ struct Karaoke {
         var line = lines[low - 1]
         guard !line.text.isEmpty else { return nil }
         if low == lines.count && !line.estimated && duration > line.start { line.end = duration }
-        if line.estimated && t >= line.end { return nil }
-        if let last = line.marks.last, last.index == line.text.count && last.time > line.start {
+        if t >= line.end { return nil }
+        if !line.estimated, let last = line.marks.last, last.index == line.text.count && last.time > line.start {
             line.end = min(line.end, last.time)
             if t >= line.end { return nil }
         }
@@ -106,6 +108,11 @@ struct Karaoke {
 }
 
 enum StripLayout {
+    static func nextX(width: Double, currentEnd: Double, next: Double) -> Double? {
+        guard next > 0, currentEnd + 32 + next <= width else { return nil }
+        return width - next
+    }
+
     static func origin(width: Double, text: Double, edge: Double, alignment: Int, scroll: Bool) -> Double {
         let spare = width - text
         if spare >= 0 { return spare * Double(alignment) / 2 }

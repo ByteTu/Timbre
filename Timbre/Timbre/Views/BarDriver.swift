@@ -44,6 +44,9 @@ final class BarDriver: NSObject {
     private var artwork: String?
     private var lastConfig: BarOptions.Values?
     private var lastStyle: BarOptions.Style?
+    private(set) var geometry = "播放时显示 Touch Bar 实际布局"
+    private var layoutAlignment = -1
+    private var lastNext = false
     private var lastClock = -1.0
 
     func toggle() { player?.togglePlayPause() }
@@ -86,7 +89,9 @@ final class BarDriver: NSObject {
             name: NSWorkspace.didWakeNotification, object: nil)
         bar.templateItems = [item]
         bar.defaultItemIdentifiers = [id]
-        bar.principalItemIdentifier = id
+        // The principal item is centered independently of the text alignment.
+        // Trailing/leading flexible space anchors a short allocation to the chosen side.
+        item.visibilityPriority = .high
         NotificationCenter.default.addObserver(self, selector: #selector(stop),
             name: NSApplication.willTerminateNotification, object: nil)
         schedule(0.25)
@@ -109,7 +114,10 @@ final class BarDriver: NSObject {
 
     private func dismiss() {
         if presented != nil { ModalBar.dismiss(bar) }
-        if presented != nil { presented = nil }
+        if presented != nil {
+            presented = nil
+            geometry = "播放时显示 Touch Bar 实际布局"
+        }
     }
 
     func reload() {
@@ -181,13 +189,28 @@ final class BarDriver: NSObject {
             load(url)
         }
         guard loading == nil else { return }
+        if layoutAlignment != s.alignment {
+            dismiss()
+            let id = NSTouchBarItem.Identifier("Timbre.localLyrics")
+            switch s.alignment {
+            case 0: bar.defaultItemIdentifiers = [id, .flexibleSpace]
+            case 2: bar.defaultItemIdentifiers = [.flexibleSpace, id]
+            default: bar.defaultItemIdentifiers = [id]
+            }
+            layoutAlignment = s.alignment
+        }
         let clock = player.lyricClock + (v.offset + Double(s.offsets[track.id] ?? 0)) / 1000
         guard clock.isFinite else { return }
         let timed = !song.lines.isEmpty
         let auto = ProcessInfo.processInfo.isLowPowerModeEnabled ? 30 : 60
         let rate = s.fps == 0 ? auto : s.fps
         if !player.isPlaying { schedule(0.25) }
-        if !player.isPlaying && lastClock == clock && lastConfig == v && lastStyle == s && presented != nil { return }
+        if presented != nil {
+            let area = strip.viewport
+            let measured = area.width > 0 ? "可见宽度 \(Int(area.width)) pt · 歌词可用 \(max(0, Int(area.width - 2 * s.margin))) pt" : "等待系统分配显示区域"
+            if geometry != measured { geometry = measured }
+        }
+        if lastNext == options.showNext && !player.isPlaying && lastClock == clock && lastConfig == v && lastStyle == s && presented != nil { return }
         let frame = song.frame(at: clock, duration: player.duration)
         let dots = s.dots && timed && frame == nil
         if frame == nil && v.restore && !dots {
@@ -207,6 +230,7 @@ final class BarDriver: NSObject {
             status = "已请求显示 · 若被系统收起，请点重新加载"
         }
         schedule(player.isPlaying && timed ? 1.0 / Double(rate) : 0.25)
+        lastNext = options.showNext
         lastClock = clock
         lastConfig = v
         lastStyle = s
