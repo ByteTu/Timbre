@@ -2,13 +2,24 @@ import AppKit
 import SwiftUI
 import CoreText
 
+// Keep AppKit event delivery, accessibility and focus, with a consistent dark bezel.
+private final class TransportKey: NSButton {
+    override var isOpaque: Bool { false }
+    override func draw(_ dirtyRect: NSRect) {
+        if isHighlighted {
+            NSColor.white.withAlphaComponent(0.22).setFill()
+            NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 6, yRadius: 6).fill()
+        }
+    }
+}
+
 // One custom item makes controls and lyrics indivisible to AppKit.
 // Neither the buttons nor the text request an independent Touch Bar slot.
 final class PlaybackStrip: NSView {
     let lyrics = LyricStrip(frame: .zero)
-    private let previous = NSButton()
-    private let play = NSButton()
-    private let next = NSButton()
+    private let previous = TransportKey(frame: .zero)
+    private let play = TransportKey(frame: .zero)
+    private let next = TransportKey(frame: .zero)
     private var controls = true
     private var playing: Bool?
     private var active: Bool?
@@ -28,6 +39,7 @@ final class PlaybackStrip: NSView {
             minimum.isActive = true
         }
         func add(_ button: NSButton, _ symbol: String, _ label: String, _ action: Selector) {
+            button.isBordered = false
             button.title = ""
             button.imagePosition = .imageOnly
             button.bezelStyle = .rounded
@@ -57,10 +69,12 @@ final class PlaybackStrip: NSView {
         }
         if active != enabled {
             active = enabled
+            needsDisplay = true
             for button in [previous, play, next] { button.isEnabled = enabled }
         }
         if playing != state {
             playing = state
+            needsDisplay = true
             let label = state ? "暂停" : "播放"
             play.image = NSImage(systemSymbolName: state ? "pause.fill" : "play.fill", accessibilityDescription: label)
             play.setAccessibilityLabel(label)
@@ -78,10 +92,38 @@ final class PlaybackStrip: NSView {
         }
         lyrics.frame = NSRect(x: reserved, y: 0, width: bounds.width - reserved, height: bounds.height)
         lyrics.needsDisplay = true
+        needsDisplay = true
     }
     override func draw(_ dirtyRect: NSRect) {
         NSColor.black.setFill()
         bounds.fill()
+        guard controls else { return }
+        for (i, key) in [previous, play, next].enumerated() {
+            let frame = key.frame
+            guard frame.width >= 18 else { continue }
+            let bezel = frame.insetBy(dx: 0.5, dy: 1)
+            NSColor(white: 0.17, alpha: 1).setFill()
+            NSBezierPath(roundedRect: bezel, xRadius: 6, yRadius: 6).fill()
+            NSColor(white: active == true ? 1 : 0.72, alpha: 1).setFill()
+            let x = frame.midX.rounded(), y = frame.midY.rounded()
+            if i == 1 && playing == true {
+                for dx in [-6.0, 2.0] {
+                    NSBezierPath(roundedRect: NSRect(x: x+dx, y: y-7, width: 4, height: 14), xRadius: 1, yRadius: 1).fill()
+                }
+            } else {
+                let sign: CGFloat = i == 0 ? -1 : 1
+                let path = NSBezierPath()
+                let start = x - sign * (i == 1 ? 5 : 7)
+                path.move(to: NSPoint(x: start, y: y-7))
+                path.line(to: NSPoint(x: start, y: y+7))
+                path.line(to: NSPoint(x: x + sign * (i == 1 ? 7 : 4), y: y))
+                path.close()
+                path.fill()
+                if i != 1 {
+                    NSBezierPath(roundedRect: NSRect(x: x+sign*6-1.5, y: y-7, width: 3, height: 14), xRadius: 1, yRadius: 1).fill()
+                }
+            }
+        }
     }
 }
 

@@ -1,7 +1,7 @@
 name: Touch Bar DMG
 on:
   push:
-    branches: [fix/touchbar-1.2.1]
+    branches: [fix/touchbar-1.2.2]
   workflow_dispatch:
 permissions:
   contents: read
@@ -23,7 +23,7 @@ jobs:
         env:
           MAC_ARCHS: "arm64 x86_64"
         run: |
-          bash scripts/build-release.sh "1.2.1" || { grep -E "error:" dist/build-macos.log || true; exit 1; }
+          bash scripts/build-release.sh "1.2.2" || { grep -E "error:" dist/build-macos.log || true; exit 1; }
           lipo -archs build/ReleaseMac/Build/Products/Release/Timbre.app/Contents/MacOS/Timbre
           lipo build/ReleaseMac/Build/Products/Release/Timbre.app/Contents/MacOS/Timbre -verify_arch arm64 x86_64
           app=build/ReleaseMac/Build/Products/Release/Timbre.app
@@ -31,7 +31,7 @@ jobs:
           iconutil -c iconset "$app/Contents/Resources/AppIcon.icns" -o "$RUNNER_TEMP/Verified.iconset"
           ls "$RUNNER_TEMP/Verified.iconset"
           test -s "$RUNNER_TEMP/Verified.iconset/icon_512x512@2x.png"
-          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/checkvol" dist/Timbre-1.2.1.dmg
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/checkvol" dist/Timbre-1.2.2.dmg
           cmp "$app/Contents/Resources/AppIcon.icns" "$RUNNER_TEMP/checkvol/Timbre.app/Contents/Resources/AppIcon.icns"
           codesign --verify --deep --strict "$RUNNER_TEMP/checkvol/Timbre.app"
           ditto "$RUNNER_TEMP/checkvol/Timbre.app" ../Timbre.app
@@ -77,6 +77,28 @@ jobs:
           print((request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator:" "))
           SWIFT
           swiftc read.swift -o readText
+          cat > keys.swift <<'SWIFT'
+          import AppKit
+          let data = try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]))
+          let rep = NSBitmapImageRep(data: data)!
+          func lit(_ x: Int, _ y: Int) -> Bool {
+              let c = rep.colorAt(x: x * rep.pixelsWide / 920, y: y * rep.pixelsHigh / 600)!.usingColorSpace(.sRGB)!
+              return min(c.redComponent, c.greenComponent, c.blueComponent) > 0.50
+          }
+          func buttons(at y: Int) -> Bool {
+              for center in [282,331,380] {
+                  var bright = 0
+                  for x in center-13...center+13 {
+                      for row in y-10...y+10 where lit(x, row) { bright += 1 }
+                  }
+                  if bright < 25 || bright > 320 { return false }
+              }
+              return true
+          }
+          precondition(buttons(at: 168) || buttons(at: 432), "Missing button contrast")
+          print("All three button glyphs visible")
+          SWIFT
+          swiftc keys.swift -o checkKeys
           for tab in settings; do
             for theme in Light Dark; do
               defaults write -g AppleInterfaceStyle -string "$theme"
@@ -103,6 +125,7 @@ jobs:
                 ./readText "$file" | tee recognized.txt
                 grep -Eq '晚风|轻轻|发梢|星光|长街|远处|灯火|清晨|窗前|阳光' recognized.txt
               fi
+              ./checkKeys "$file"
               if [ "$tab" = settings ]; then
                 ./scroll "$id"
                 sleep 2
