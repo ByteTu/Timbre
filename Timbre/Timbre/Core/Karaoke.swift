@@ -108,6 +108,12 @@ struct Karaoke {
 }
 
 enum StripLayout {
+    // Shrink only near-fitting lines. Longer lines retain the chosen font and scroll.
+    static func fit(width: Double, text: Double) -> Double {
+        guard text > width, width > 0, width >= text * 0.91 else { return 1 }
+        return width / text
+    }
+
     static func nextX(width: Double, currentEnd: Double, next: Double) -> Double? {
         guard next > 0, currentEnd + 32 + next <= width else { return nil }
         return width - next
@@ -122,6 +128,13 @@ enum StripLayout {
         let ease = min(24, width * 0.05)
         guard distance > 0, ease > 0 else { return 0 }
         let shift = distance < ease ? distance * distance / (2 * ease) : distance - ease / 2
+        // Ease into the trailing stop without moving beyond the end of the line.
+        let remaining = -spare - distance
+        if distance >= -spare { return spare }
+        if remaining < ease && -spare >= 2 * ease {
+            let t = remaining / ease
+            return spare + ease * (3.5 * t * t - 2 * t * t * t)
+        }
         return max(spare, -shift)
     }
 }

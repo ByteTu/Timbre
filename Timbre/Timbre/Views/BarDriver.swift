@@ -49,9 +49,58 @@ final class BarDriver: NSObject {
     private var lastNext = false
     private var lastClock = -1.0
 
-    func toggle() { player?.togglePlayPause() }
+    private let controlsID = NSTouchBarItem.Identifier("Timbre.transport")
+    private let lyricsID = NSTouchBarItem.Identifier("Timbre.localLyrics")
+    private let playButton = NSButton()
+    private var controlsVisible = false
+    private(set) var playing = false
+
+    @objc func toggle() {
+        player?.togglePlayPause()
+        syncButtons()
+    }
+    @objc private func previousButton() { skip(false) }
+    @objc private func nextButton() { skip(true) }
+
+    private func syncButtons() {
+        let state = player?.isPlaying == true
+        guard state != playing || playButton.image == nil else { return }
+        lastConfig = nil
+        playing = state
+        let label = state ? "暂停" : "播放"
+        playButton.image = NSImage(systemSymbolName: state ? "pause.fill" : "play.fill",
+                                   accessibilityDescription: label)
+        playButton.setAccessibilityLabel(label)
+    }
+
+    private func makeTransport() -> NSCustomTouchBarItem {
+        let item = NSCustomTouchBarItem(identifier: controlsID)
+        let stack = NSStackView()
+        stack.orientation = .horizontal
+        stack.spacing = 3
+        stack.alignment = .centerY
+        func add(_ button: NSButton, _ symbol: String, _ name: String, _ action: Selector) {
+            button.title = ""
+            button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: name)
+            button.setAccessibilityLabel(name)
+            button.imagePosition = .imageOnly
+            button.bezelStyle = .rounded
+            button.target = self
+            button.action = action
+            button.widthAnchor.constraint(equalToConstant: button === playButton ? 49 : 43).isActive = true
+            stack.addArrangedSubview(button)
+        }
+        add(NSButton(), "backward.end.fill", "上一曲", #selector(previousButton))
+        add(playButton, "play.fill", "播放", #selector(toggle))
+        add(NSButton(), "forward.end.fill", "下一曲", #selector(nextButton))
+        stack.setContentCompressionResistancePriority(.required, for: .horizontal)
+        item.view = stack
+        item.visibilityPriority = .high
+        return item
+    }
     func skip(_ forward: Bool) {
-        if forward { player?.next() } else { player?.previous() }
+        if forward { player?.next() } else { player?.previousTrack() }
+        syncButtons()
     }
     func suspend() {
         suspended = true
@@ -87,7 +136,7 @@ final class BarDriver: NSObject {
         item.view = strip
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(wake),
             name: NSWorkspace.didWakeNotification, object: nil)
-        bar.templateItems = [item]
+        bar.templateItems = [item, makeTransport()]
         bar.defaultItemIdentifiers = [id]
         // The principal item is centered independently of the text alignment.
         // Trailing/leading flexible space anchors a short allocation to the chosen side.
@@ -120,7 +169,9 @@ final class BarDriver: NSObject {
         }
     }
 
-    func reload() {
+    func reload() { clearLyrics(keepTransport: false) }
+
+    private func clearLyrics(keepTransport: Bool) {
         loading?.cancel()
         loading = nil
         file = nil
@@ -129,7 +180,7 @@ final class BarDriver: NSObject {
         lastConfig = nil
         strip.displayFrame(nil, time: 0, dots: false)
         strip.needsDisplay = true
-        dismiss()
+        if !keepTransport { dismiss() }
     }
 
     private func load(_ url: URL) {
@@ -141,6 +192,7 @@ final class BarDriver: NSObject {
             }.value
             guard !Task.isCancelled else { return }
             if let data, let text = LRCParser.decode(data) { song = Karaoke(text, smart: smart, duration: player?.duration ?? 0) }
+            lastConfig = nil
             loading = nil
         }
     }
@@ -149,14 +201,16 @@ final class BarDriver: NSObject {
         let options = BarOptions.shared
         let v = options.values, s = options.style
         guard let player else { return }
+        syncButtons()
+        let transport = options.transport
         if trackID != player.currentTrack?.id {
-            reload()
+            clearLyrics(keepTransport: transport && player.currentTrack != nil)
             trackID = player.currentTrack?.id
             started = false
             pausedAt = nil
         }
         guard v.enabled, let track = player.currentTrack, let audio = player.library.url(for: track) else {
-            if file != nil { reload() }
+            if file != nil || presented != nil { reload() }
             schedule(0.25)
             let message = v.enabled ? "等待播放" : "已关闭"
             if status != message { status = message }
@@ -172,7 +226,7 @@ final class BarDriver: NSObject {
             if pausedAt != nil { pausedAt = nil }
         } else if pausedAt == nil { pausedAt = Date() }
         let expired = s.pauseTimeout && (pausedAt?.timeIntervalSinceNow ?? 0) <= -30
-        guard player.isPlaying || (started && v.keepPaused && !expired) else {
+        guard player.isPlaying || (!expired && (transport || (started && v.keepPaused))) else {
             dismiss()
             schedule(0.25)
             if status != "等待播放" { status = "等待播放" }
@@ -184,20 +238,20 @@ final class BarDriver: NSObject {
         }
         let url = audio.deletingPathExtension().appendingPathExtension("lrc")
         if file != url || smart != s.smart {
-            reload()
+            clearLyrics(keepTransport: transport)
             smart = s.smart
             load(url)
         }
-        guard loading == nil else { return }
-        if layoutAlignment != s.alignment {
+        guard loading == nil || transport else { return }
+        if layoutAlignment != s.alignment || transport != controlsVisible {
             dismiss()
-            let id = NSTouchBarItem.Identifier("Timbre.localLyrics")
-            switch s.alignment {
-            case 0: bar.defaultItemIdentifiers = [id, .flexibleSpace]
-            case 2: bar.defaultItemIdentifiers = [.flexibleSpace, id]
-            default: bar.defaultItemIdentifiers = [id]
-            }
+            var ids: [NSTouchBarItem.Identifier] = transport ? [controlsID] : []
+            if s.alignment == 2 { ids.append(.flexibleSpace) }
+            ids.append(lyricsID)
+            if s.alignment == 0 { ids.append(.flexibleSpace) }
+            bar.defaultItemIdentifiers = ids
             layoutAlignment = s.alignment
+            controlsVisible = transport
         }
         let clock = player.lyricClock + (v.offset + Double(s.offsets[track.id] ?? 0)) / 1000
         guard clock.isFinite else { return }
@@ -211,9 +265,10 @@ final class BarDriver: NSObject {
             if geometry != measured { geometry = measured }
         }
         if lastNext == options.showNext && !player.isPlaying && lastClock == clock && lastConfig == v && lastStyle == s && presented != nil { return }
-        let frame = song.frame(at: clock, duration: player.duration)
-        let dots = s.dots && timed && frame == nil
-        if frame == nil && v.restore && !dots {
+        let showLine = player.isPlaying || v.keepPaused
+        let frame = showLine ? song.frame(at: clock, duration: player.duration) : nil
+        let dots = showLine && s.dots && timed && frame == nil
+        if !transport && frame == nil && v.restore && !dots {
             dismiss()
             schedule(timed && player.isPlaying ? 0.1 : 0.25)
             let message = timed ? "等待下一句" : "未找到同名定时 LRC"
@@ -229,7 +284,11 @@ final class BarDriver: NSObject {
             presented = v.full
             status = "已请求显示 · 若被系统收起，请点重新加载"
         }
-        schedule(player.isPlaying && timed ? 1.0 / Double(rate) : 0.25)
+        if transport {
+            let message = !timed ? "仅播放控制 · 未读取到定时歌词" : (playing ? "播放中" : "已暂停")
+            if status != message { status = message }
+        }
+        schedule(player.isPlaying && timed ? (frame == nil && !dots ? 0.1 : 1.0 / Double(rate)) : 0.25)
         lastNext = options.showNext
         lastClock = clock
         lastConfig = v

@@ -39,3 +39,21 @@ let breaks = Karaoke("[00:01]星\n[00:10]\n[00:30]月", smart: true, duration: 3
 precondition(breaks.frame(at: 9, duration: 36)?.0.following == "")
 precondition(breaks.frame(at: 12, duration: 36) == nil)
 precondition(breaks.frame(at: 36, duration: 36) == nil)
+
+for total in [340.0, 480, 685, 1004, 1085] {
+    let area = total - 141 - 8 - 24
+    precondition(StripLayout.fit(width: area, text: area + 6) < 1)
+    precondition(StripLayout.fit(width: area, text: 2 * area) == 1)
+    for length in [area + 1, area * 1.2, area * 4] {
+        var last = 0.0
+        for step in 0...1000 {
+            let edge = length * Double(step) / 1000
+            let x = StripLayout.origin(width: area, text: length, edge: edge, alignment: 1, scroll: true)
+            precondition(x <= last + 0.001 && x >= area - length)
+            precondition(edge + x >= -0.001 && edge + x <= area + 0.001)
+            last = x
+        }
+        precondition(abs(last - (area - length)) < 0.001)
+    }
+}
+print("Transport width and lyric follow checks passed")

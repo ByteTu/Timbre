@@ -22,6 +22,9 @@ final class BarOptions {
     }
     static let names = ["苹果绿","极光绿","云音乐红","极简白","冰川蓝","梦幻紫","香槟金","青蓝渐变","封面取色","自定义"]
     static let palette = [0x30D158,0x1ED760,0xFF3B5C,0xFFFFFF,0x64D2FF,0xBF5AF2,0xFFD60A,0x42FFD1,0x30D158]
+    var transport = (UserDefaults.standard.object(forKey: "touchLyrics.transport") as? Bool) ?? true {
+        didSet { UserDefaults.standard.set(transport, forKey: "touchLyrics.transport") }
+    }
     var showNext = UserDefaults.standard.bool(forKey: "touchLyrics.next") {
         didSet { UserDefaults.standard.set(showNext, forKey: "touchLyrics.next") }
     }
@@ -83,12 +86,32 @@ struct TouchLyricsSettings: View {
     @State private var advanced = false
     private var driver: BarDriver { .shared }
 
+    private func previewButton(_ symbol: String, _ label: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 14, weight: .semibold))
+                .frame(width: 40, height: 28)
+                .foregroundStyle(.white)
+                .background(Color.white.opacity(0.17), in: RoundedRectangle(cornerRadius: 6))
+        }.buttonStyle(.plain).accessibilityLabel(Text(label)).help(label)
+            .disabled(driver.trackID == nil)
+    }
+
     var body: some View {
         VStack(spacing: 14) {
             GroupBox {
-                Toggle("启用 Touch Bar 歌词", isOn: $options.values.enabled)
-                    .font(.headline)
-                StripPreview().frame(height: 38).clipShape(RoundedRectangle(cornerRadius: 8))
+                HStack {
+                    Toggle("启用 Touch Bar", isOn: $options.values.enabled).font(.headline)
+                    Spacer()
+                    Toggle("播放控制", isOn: $options.transport)
+                }
+                HStack(spacing: 4) {
+                    if options.transport {
+                        previewButton("backward.end.fill", "上一曲") { driver.skip(false) }
+                        previewButton(driver.playing ? "pause.fill" : "play.fill", driver.playing ? "暂停" : "播放") { driver.toggle() }
+                        previewButton("forward.end.fill", "下一曲") { driver.skip(true) }
+                    }
+                    StripPreview().frame(maxWidth: .infinity).frame(height: 38).clipped()
+                }.padding(.horizontal, 5).background(Color.black).clipShape(RoundedRectangle(cornerRadius: 8))
                 HStack {
                     Text("循环示例 · " + driver.status).font(.caption).foregroundStyle(.secondary)
                     Spacer()
@@ -125,6 +148,7 @@ struct TouchLyricsSettings: View {
                 Spacer()
                 Button("恢复默认设置") {
                     let offsets = options.style.offsets
+                    options.transport = true
                     options.showNext = false
                     options.values = .init()
                     options.style = .init()
@@ -205,7 +229,11 @@ struct TouchLyricsSettings: View {
                         Text(driver.geometry).font(.caption).foregroundStyle(.secondary)
                         Toggle("暂停时保留歌词", isOn: $options.values.keepPaused)
                         Toggle("暂停 30 秒后恢复系统栏", isOn: $options.style.pauseTimeout)
-                        Toggle("没有歌词时恢复系统栏", isOn: $options.values.restore)
+                        if options.transport {
+                            Text("前奏和无歌词时保留播放控制。").font(.caption)
+                        } else {
+                            Toggle("没有歌词时恢复系统栏", isOn: $options.values.restore)
+                        }
                         Toggle("前奏与间奏显示动态圆点", isOn: $options.style.dots)
                         Slider(value: $options.style.margin, in: 0...40) { Text("安全边距 \(Int(options.style.margin)) pt") }
                         Picker("刷新率", selection: $options.style.fps) {

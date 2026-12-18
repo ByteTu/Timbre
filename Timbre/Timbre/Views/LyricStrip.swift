@@ -149,7 +149,7 @@ final class LyricStrip: NSView {
         bg.setFill()
         bounds.fill()
         guard !phrase.isEmpty, let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let box = viewport.insetBy(dx: s.margin, dy: 0)
+        var box = viewport.insetBy(dx: s.margin, dy: 0)
         guard box.width > 0 else { return }
         let key = "\(v.font):\(s.weight):\(v.size):\(s.spacing)"
         if cachedFont != key || cachedText != phrase || cachedNext != following {
@@ -174,6 +174,16 @@ final class LyricStrip: NSView {
         guard let line, offsets.count > 1 else { return }
         var ascent: CGFloat = 0, descent: CGFloat = 0
         let width = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, nil))
+        ctx.saveGState()
+        defer { ctx.restoreGState() }
+        ctx.clip(to: box)
+        let fit = StripLayout.fit(width: box.width, text: width)
+        if fit < 1 {
+            ctx.translateBy(x: box.midX, y: box.midY)
+            ctx.scaleBy(x: fit, y: fit)
+            ctx.translateBy(x: -box.midX, y: -box.midY)
+            box = box.insetBy(dx: (box.width - width) / 2, dy: 0)
+        }
         let index = max(0, min(offsets.count - 2, Int(position)))
         let a = offsets[index], b = offsets[index+1]
         let edge = a + (b - a) * max(0, min(1, position - Double(index)))
@@ -186,7 +196,7 @@ final class LyricStrip: NSView {
         currentWidth = box.width
         lastOrigin = origin
         let x = box.minX + origin
-        let y = box.midY - (ascent - descent) / 2 + lift
+        let y = (box.midY - (ascent - descent) / 2).rounded() + lift
         ctx.saveGState()
         defer { ctx.restoreGState() }
         ctx.clip(to: box)
@@ -223,26 +233,32 @@ final class LyricStrip: NSView {
                 let strength = s.transitionMode == 3 ? pulse : 1.0
                 let center = CGPoint(x: x + (focus ? (a+b)/2 : edge), y: box.midY)
                 NSGradient(starting: ink.withAlphaComponent(s.glow * strength), ending: ink.withAlphaComponent(0))?
-                    .draw(fromCenter: center, radius: 0, toCenter: center, radius: 18, options: [])
+                    .draw(fromCenter: center, radius: 0, toCenter: center, radius: min(15, v.size * 0.58), options: [])
             }
         }
         if let nextLine, width < box.width {
-            let nextWidth = CTLineGetTypographicBounds(nextLine, nil, nil, nil)
+            let scale = 0.83
+            let nextWidth = CTLineGetTypographicBounds(nextLine, nil, nil, nil) * scale
             if let nextX = StripLayout.nextX(width: box.width, currentEnd: origin + width, next: nextWidth) {
-                ctx.setFillColor(pending.withAlphaComponent(0.85).cgColor)
-                ctx.textPosition = CGPoint(x: box.minX + nextX, y: y)
+                ctx.saveGState()
+                ctx.setFillColor(pending.withAlphaComponent(0.8).cgColor)
+                ctx.translateBy(x: box.minX + nextX, y: box.midY)
+                ctx.scaleBy(x: scale, y: scale)
+                ctx.textPosition = CGPoint(x: 0, y: y - box.midY)
                 CTLineDraw(nextLine, ctx)
+                ctx.restoreGState()
             }
         }
         ctx.setAlpha(1)
-        let fade = min(s.feather, box.width/5)
+        let fade = min(s.feather, box.width/7)
         if fade > 0, width > box.width {
             let mask = NSGradient(starting: bg, ending: bg.withAlphaComponent(0))
             if origin < -0.5 {
-                mask?.draw(in: NSRect(x: box.minX, y: box.minY, width: fade, height: box.height), angle: 0)
+                mask?.draw(in: NSRect(x: box.minX, y: box.minY, width: min(fade, -origin), height: box.height), angle: 0)
             }
             if width + origin > box.width + 0.5 {
-                mask?.draw(in: NSRect(x: box.maxX-fade, y: box.minY, width: fade, height: box.height), angle: 180)
+                let trailing = min(fade, width + origin - box.width)
+                mask?.draw(in: NSRect(x: box.maxX-trailing, y: box.minY, width: trailing, height: box.height), angle: 180)
             }
         }
     }

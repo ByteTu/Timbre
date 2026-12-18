@@ -414,6 +414,11 @@ final class PlayerController {
             seek(to: 0)
             return
         }
+        previousTrack()
+    }
+
+    /// A dedicated transport key should always traverse the queue.
+    func previousTrack() {
         let wasPlaying = isPlaying
         queues.updateActive { _ = $0.previous() }
         startCurrent(autoplay: wasPlaying)
