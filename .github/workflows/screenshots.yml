@@ -1,0 +1,63 @@
+name: Timbre window screenshots
+on:
+  push:
+    branches: [screenshots/timbre-1.0.4]
+permissions:
+  contents: read
+jobs:
+  capture:
+    runs-on: macos-26-intel
+    timeout-minutes: 10
+    steps:
+      - name: Verify released application
+        run: |
+          curl -fsSL https://github.com/ByteTu/Timbre/releases/download/v1.0.4/Timbre-1.0.4.dmg -o app.dmg
+          echo '191e522b0359f5ee53f7f4a1d67e1b2f734dcdb55dcc6caa408bc405a6213002  app.dmg' | shasum -a 256 -c -
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/vol" app.dmg
+          ditto "$RUNNER_TEMP/vol/Timbre.app" Timbre.app
+          codesign --verify --deep --strict Timbre.app
+      - name: Capture only Timbre windows
+        run: |
+          mkdir screens
+          cat > window.swift <<'SWIFT'
+          import Cocoa
+          let pid = Int32(CommandLine.arguments[1])!
+          NSRunningApplication(processIdentifier: pid)?.activate(options: [])
+          sleep(1)
+          let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as! [[String:Any]]
+          for w in windows where w["kCGWindowOwnerPID"] as? Int32 == pid {
+              guard let box = w["kCGWindowBounds"] as? [String:Any], (box["Width"] as? Double ?? 0) > 600,
+                    (box["Height"] as? Double ?? 0) > 400 else { continue }
+              print(w["kCGWindowNumber"]!)
+              exit(0)
+          }
+          exit(1)
+          SWIFT
+          swiftc window.swift -o window
+          cat > read.swift <<'SWIFT'
+          import Vision
+          let request = VNRecognizeTextRequest()
+          request.recognitionLanguages = ["zh-Hans","en-US"]
+          try VNImageRequestHandler(url: URL(fileURLWithPath:CommandLine.arguments[1])).perform([request])
+          print((request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator:" "))
+          SWIFT
+          swiftc read.swift -o readText
+          for tab in songs settings; do
+            for theme in Aqua DarkAqua; do
+              file="screens/$tab-$theme.png"
+              ./Timbre.app/Contents/MacOS/Timbre -AppleLanguages '(zh-Hans)' -AppleInterfaceStyle "$theme" -appNavigation.sidebarSelection "$tab" -NSQuitAlwaysKeepsWindows NO > app.log 2>&1 &
+              pid=$!
+              sleep 5
+              id=$(./window "$pid") || { tail -30 app.log; exit 1; }
+              screencapture -x -o -l "$id" "$file"
+              ./readText "$file"
+              kill "$pid"
+              wait "$pid" || true
+            done
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Timbre-screenshots
+          path: screens/*.png
+          if-no-files-found: warn
