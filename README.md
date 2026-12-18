@@ -2,26 +2,26 @@
 
 Timbre 是一款用 Swift 开发的 macOS 本地音乐播放器。播放音乐时，Touch Bar 可以只显示当前一句歌词，随演唱进度逐字变色。切换到其他应用后也可以继续显示歌词。
 
-**[下载 v1.1.0 通用安装包](https://github.com/ByteTu/Timbre/releases/download/v1.1.0/Timbre-1.1.0.dmg)** · [发布说明与校验文件](https://github.com/ByteTu/Timbre/releases/tag/v1.1.0) · [歌词版源码](https://github.com/ByteTu/Timbre/tree/v1.1.0)
+**[下载 v1.1.1 通用安装包](https://github.com/ByteTu/Timbre/releases/download/v1.1.1/Timbre-1.1.1.dmg)** · [发布说明与校验文件](https://github.com/ByteTu/Timbre/releases/tag/v1.1.1) · [歌词版源码](https://github.com/ByteTu/Timbre/tree/v1.1.1)
 
-> 需要 macOS 15.6 或更高版本，支持 Intel 和 Apple 芯片。歌词显示需要配备 Touch Bar 的 MacBook Pro。跨应用显示依赖未公开的 macOS 接口，尚未在实体 Touch Bar 上验证。
+> 需要 macOS 15.6 或更高版本，支持 Intel 和 Apple 芯片。歌词显示需要配备 Touch Bar 的 MacBook Pro。跨应用显示依赖未公开的 macOS 接口，新版布局和手势仍需在实体 Touch Bar 上验证。
 
 ## 界面预览
 
-下面是云端 Mac 运行 v1.1.0 时截取的设置窗口。黑色预览条使用与 Touch Bar 相同的歌词绘制代码，展示循环示例。
+下面是云端 Mac 运行 v1.1.1 时截取的设置窗口。黑色预览条使用与 Touch Bar 相同的歌词绘制代码，展示循环示例。
 
-![Touch Bar 歌词设置与实时预览](docs/images/lyrics-1.1.0.png)
+![Touch Bar 歌词设置与实时预览](docs/images/lyrics-1.1.1.png)
 
 <details>
 <summary>查看字体、排版和高级设置</summary>
 
-![字体与排版](docs/images/controls-1.1.0.png)
+![字体与排版](docs/images/controls-1.1.1.png)
 
 </details>
 
 ## 安装与使用
 
-1. 打开下载的 `Timbre-1.1.0.dmg`，将 Timbre 拖入「应用程序」。此版本使用临时签名，未经 Apple 公证。更新前建议保留原版备份。
+1. 打开下载的 `Timbre-1.1.1.dmg`，将 Timbre 拖入「应用程序」。此版本使用临时签名，未经 Apple 公证。更新前建议保留原版备份。
 2. 将音乐和同名的 `.lrc` 文件放在同一文件夹，例如 `星夜.flac` 和 `星夜.lrc`。
 3. 在 Timbre 的「设置」中添加该音乐文件夹，播放歌曲。
 4. 打开「设置」→「Touch Bar 歌词」，确认「启用歌词」已打开。想让歌词在后台继续显示，请展开「全局显示与高级设置」，打开「切换应用后继续显示（实验性）」。
@@ -30,7 +30,7 @@ Timbre 是一款用 Swift 开发的 macOS 本地音乐播放器。播放音乐�
 
 Touch Bar 直接读取同名本地 LRC 文件，无需联网搜索歌词。播放器会自动识别以下两种时间标记。
 
-**普通 LRC** 只有每句的开始时间。智能模式按文字、英文单词和标点估算节奏，长间奏前可能提早收起。关闭「歌词同步」中的智能估算后，会按相邻时间戳均匀染色。两种模式都不能还原真实逐字节奏。遇到长间奏，可以用空时间行标记上一句的结束时间。
+**普通 LRC** 只有每句的开始时间。智能模式按文字、英文单词和标点估算节奏，染色完成后会保留文字到下一条时间标记。关闭「歌词同步」中的智能估算后，会按相邻时间戳均匀染色。两种模式都不能还原真实逐字节奏。遇到长间奏，可以用空时间行标记上一句的结束时间。
 
 ```lrc
 [00:01.00]星光落在窗前
@@ -51,11 +51,13 @@ Touch Bar 直接读取同名本地 LRC 文件，无需联网搜索歌词。播�
 | --- | --- |
 | 显示模式 | 逐字染色、整句显示或聚焦当前字。聚焦模式可微调放大比例。 |
 | 歌词主题 | 可选七种纯色、青蓝渐变、封面取色或自定义颜色。无封面时回退到苹果绿。 |
-| 字体与排版 | 调整字体、字重、字号、字距和短句对齐。长句默认跟随演唱位置滚动，两侧渐隐。 |
+| 字体与排版 | 调整字体、字重、字号、字距和短句对齐。长句默认跟随演唱位置滚动，两侧渐隐。打开「空位显示下一句」后，右侧空间足够时会以较暗的颜色显示下一句。 |
 | 动画效果 | 可选无动画、淡入淡出、垂直滑动或柔光呼吸。可调时长、发光强度和渐隐宽度。 |
 | 歌词同步 | 全局与单曲偏移会叠加，每次调整 50 毫秒。歌词太晚用正值，太早用负值。恢复默认设置会保留单曲校正。 |
 | 全局显示与高级设置 | 调整边距、刷新率、控制栏、间奏圆点及暂停行为。自动刷新目标为 60 FPS，低电量模式下为 30 FPS。 |
 | 触摸手势 | 默认全部关闭。可分别打开单击播放或暂停、双击切换主题、左滑下一首、右滑上一首、长按收起至换歌。 |
+
+若歌词周围留白较多，请先检查「短句对齐」和「安全边距」。在「全局显示与高级设置」中可查看播放时的可见宽度和扣除边距后的可用宽度。macOS 可能保留系统控制栏。单句较短时不会强行拉伸字距。
 
 如果播放时替换了 LRC 文件，或系统收起了歌词，请点「重新加载并显示」。仍然没有歌词时，请检查文件名、所在目录和时间标记。
 
@@ -67,15 +69,15 @@ Touch Bar 直接读取同名本地 LRC 文件，无需联网搜索歌词。播�
 
 ## 从源码构建
 
-要构建与下载版对应的代码，请在安装了 Xcode 26 的 Mac 上检出 `v1.1.0` 标签。
+要构建与下载版对应的代码，请在安装了 Xcode 26 的 Mac 上检出 `v1.1.1` 标签。
 
 ```bash
-git clone --branch v1.1.0 --depth 1 https://github.com/ByteTu/Timbre.git
+git clone --branch v1.1.1 --depth 1 https://github.com/ByteTu/Timbre.git
 cd Timbre/Timbre
-MAC_ARCHS="arm64 x86_64" bash scripts/build-release.sh 1.1.0
+MAC_ARCHS="arm64 x86_64" bash scripts/build-release.sh 1.1.1
 ```
 
-安装包生成在当前目录的 `dist/Timbre-1.1.0.dmg`。可查看[云端构建与歌词计时测试记录](https://github.com/ByteTu/Timbre/actions/runs/50284103820)。
+安装包生成在当前目录的 `dist/Timbre-1.1.1.dmg`。可查看[云端构建与歌词计时测试记录](https://github.com/ByteTu/Timbre/actions/runs/50291535580)。
 
 ## 致谢与许可
 
